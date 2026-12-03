@@ -1,0 +1,34 @@
+manifestVersion: 2.0
+id: cartercloud-trident
+category: files
+name: Trident Studio
+version: "0.9.0"
+tagline: Slice 3D prints from your phone
+description: >-
+  Trident Studio runs the OrcaSlicer engine on Umbrel with a phone-friendly
+  browser interface. Import your Orca presets, slice models, and send G-code
+  directly to a Klipper printer through Moonraker.
+
+
+  On a Z-Mod AD5X, pick physical IFS slots and start the job in Fluidd.
+  Models, jobs, profiles, and printer settings stay on your Umbrel.
+  The upstream image currently supports Intel/AMD (x86-64) only.
+
+
+  New stable releases are checked hourly. Install offered updates in Umbrel.
+releaseNotes: "Trident Studio 0.9.0. Release details: https://github.com/mugenoesis/Trident/releases/tag/v0.9.0"
+developer: mugenoesis
+website: https://github.com/mugenoesis/Trident
+dependencies: []
+repo: https://github.com/mugenoesis/Trident
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+port: 8392
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+icon: https://raw.githubusercontent.com/mugenoesis/Trident/v0.9.0/docs/assets/trident-icon-512.png
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
+storage:
+  dataRoot: data

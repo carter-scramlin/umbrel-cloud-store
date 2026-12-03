@@ -1,0 +1,32 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-trident_server_1
+      APP_PORT: 8000
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "mkdir -p /data/models /data/output /data/orcaslicer-datadir && chown 1000:1000 /data/models /data/output /data/orcaslicer-datadir"]
+  server:
+    image: mugenoesis/trident:0.9.0@sha256:64c17bd5161ed425a6f3c07fb0beb83913131ca4d8efa8efc3f899a050dec764
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      HOME: /data/orcaslicer-datadir
+    volumes:
+      - ${APP_DATA_DIR}/data/models:/data/models
+      - ${APP_DATA_DIR}/data/output:/data/output
+      - ${APP_DATA_DIR}/data/orcaslicer-datadir:/data/orcaslicer-datadir
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

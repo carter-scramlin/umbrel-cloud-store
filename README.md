@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, and **OctoEverywhere** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, and **OctoEverywhere** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -231,6 +231,13 @@ persistence checks before updating the store's version and pinned image.
 Umbrel offers the new version through its normal Update interface after its
 next community-store refresh; installation remains your choice.
 
+## Trident Studio
+
+Install **Trident Studio** from Carter Cloud on port **8392** (Intel/AMD hosts).
+It runs the OrcaSlicer engine in a phone-friendly web UI and uploads to
+Moonraker. See the [package guide](cartercloud-trident/README.md) for Z-Mod
+AD5X setup and the hourly release tracker.
+
 ## OctoEverywhere
 
 Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, enter your Klipper/Moonraker printer's LAN IPv4 address and follow the account pairing link in the logs. Supports the ZMOD-enabled AD5X through Moonraker. See the [setup and limitations](cartercloud-octoeverywhere/README.md).
@@ -244,6 +251,7 @@ Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, ent
 | Filestash | 8386 | None |
 | T3 Code | 8387 (HTTPS) | None |
 | PancakeSlicer | 8389 | None |
+| Trident Studio | 8392 | None |
 | OctoEverywhere | 8391 | None |
 | Umbrel Drive | 8390 (HTTPS) | None |
 | Umbrel Drive Preview | 8388 (HTTPS) | None |
