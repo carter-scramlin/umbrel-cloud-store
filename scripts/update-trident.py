@@ -83,8 +83,8 @@ def update(release, app=APP, lookup=image_digest):
         return False
     if not re.fullmatch(DIGEST, digest):
         raise ValueError("Invalid image digest")
-    compose = replace_one(r"^    image: &trident_image " + re.escape(IMAGE) + r":\S+$",
-                          f"    image: &trident_image {IMAGE}:{target}@{digest}", compose_path.read_text())
+    compose = replace_one(r"^    image: " + re.escape(IMAGE) + r":\S+$",
+                          f"    image: {IMAGE}:{target}@{digest}", compose_path.read_text())
     manifest = replace_one(r'^version: "[^"]+"$', f'version: "{target}"', manifest)
     notes = f"Trident Studio {target}. Release details: {REPO}/releases/tag/{tag}"
     manifest = replace_one(r"^releaseNotes: .*$", f"releaseNotes: {json.dumps(notes)}", manifest)
