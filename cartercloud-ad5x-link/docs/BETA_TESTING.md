@@ -2,7 +2,12 @@
 
 Early beta for **Intel/AMD (amd64)**. Download `ad5x-link-0.1.0-beta.1.zip` for a standalone test or `ad5x-link-umbrel-0.1.0-beta.1.tar.gz` for the native Umbrel app package. Both use the same digest-pinned API/worker images. `SHA256SUMS` covers the downloads; `release-manifest.json` records source commits, images and qualification. The desktop plugin/companion is a separate ZIP.
 
-The existing community store's production branch remains unchanged and its PR is still a draft. **Publishing this GitHub beta does not make it appear automatically in Umbrel's App Store.** The native archive is a package for a reviewed store update or an operator-managed development installation. Do not add a duplicate copy of the current store or use a GitHub `/tree/...` URL as an Umbrel store. Ordinary store installation becomes available after that separate update is approved and merged.
+## Install on Umbrel from Carter Cloud
+
+Open **App Store → Carter Cloud → AD5X Link** and install version **0.1.0-beta.1+umbrel.1** on an Intel/AMD Umbrel. If Carter Cloud is not added yet, add `https://github.com/carter-scramlin/umbrel-cloud-store` through Community App Stores. Allow the catalog to refresh if the listing has not appeared yet; do not add the store twice. Open the installed app and sign in using the generated password in Umbrel's app credentials. Start with the simulator, then optionally configure the existing printer's private Moonraker IP for read-only monitoring.
+
+Native Umbrel installation, upgrades and rollback remain unqualified on the owner's device. The user requested publication of this early beta for testing. The GitHub release assets capture the earlier pre-store-publication checkpoint; these current store instructions describe the native install path. A GitHub release download does not install an app automatically.
+
 
 ## Quick test with Docker Compose
 

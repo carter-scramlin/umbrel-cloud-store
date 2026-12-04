@@ -2,7 +2,7 @@
 
 ## Install from the community store
 
-Keep this change as a draft PR during development. Before merging, publish tested API/worker images, verify an unauthenticated amd64 pull, replace both manifest image references with their immutable digests and validate Compose again. Merge only after the owner approves. Once merged, Umbrel can discover the new app or version on its normal community-store refresh; discovery timing is not instantaneous. Do not add a second copy of the existing store to test a branch on the same production Umbrel.
+AD5X Link 0.1.0-beta.1+umbrel.1 is published in the Carter Cloud community store with the tested, publicly pullable API/worker images pinned by immutable digest. In Umbrel, open App Store → Carter Cloud and find AD5X Link. If the store is not already added, use `https://github.com/carter-scramlin/umbrel-cloud-store`. Allow Umbrel to refresh its community-store catalog before expecting the new listing. Do not add a duplicate copy of the same store. Native installation/upgrade/rollback still needs testing on the target Umbrel.
 
 Install **AD5X Link**, then open it from Umbrel (port 8393). Sign in using the generated app password shown in Umbrel's app credentials. In Printer, save the existing printer's private Moonraker IP and API key if needed. This makes read-only requests; it does not install software on the printer. Import reviewed resolved profiles explicitly. The simulator is the initial default and is labeled throughout the interface.
 
@@ -38,4 +38,4 @@ For an HTTPS reverse proxy, explicitly configure `AD5X_PUBLIC_ORIGIN` to the tru
 
 ## Early beta downloads
 
-See [beta testing instructions](BETA_TESTING.md). GitHub prereleases do not update Umbrel automatically, and an arbitrary GitHub branch URL is not a supported community-store URL. The standalone Compose bundle is the immediate testing path while the native store change remains a draft. Its separate `ad5x-link-beta` project retains its own data/blobs volumes. The first setup creates private credentials with exclusive creation; an existing environment file is preserved.
+See [beta testing instructions](BETA_TESTING.md). GitHub prereleases do not update Umbrel automatically, and an arbitrary GitHub branch URL is not a supported community-store URL. The native package is available in Carter Cloud. The standalone Compose bundle remains an alternative for testing outside the Umbrel app manager. Its separate `ad5x-link-beta` project retains its own data/blobs volumes. The first setup creates private credentials with exclusive creation; an existing environment file is preserved.

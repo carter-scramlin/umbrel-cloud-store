@@ -27,8 +27,16 @@ Desktop transport through Umbrel app-proxy authentication has not been verified.
 
 ## Delivery checkpoint
 
-Draft PR: https://github.com/carter-scramlin/umbrel-cloud-store/pull/1 . Source build: fdb6048fbaeb65ed7a16bbb0a67c168b309ccbab . Successful published-image CI: https://github.com/carter-scramlin/umbrel-cloud-store/actions/runs/47424138625 . API digest: sha256:16431e932b3eb780f5bf69126317c210029ceaeafc97fdc16d32147ddf227136 . Worker digest: sha256:3f8e76ab4b5ebc7f96c7b15561c58d8cbb8674a21f9dd71a3816028d461ee26d . Production main remains unchanged.
+Draft PR: https://github.com/carter-scramlin/umbrel-cloud-store/pull/1 . Source build: fdb6048fbaeb65ed7a16bbb0a67c168b309ccbab . Successful published-image CI: https://github.com/carter-scramlin/umbrel-cloud-store/actions/runs/47424138625 . API digest: sha256:16431e932b3eb780f5bf69126317c210029ceaeafc97fdc16d32147ddf227136 . Worker digest: sha256:3f8e76ab4b5ebc7f96c7b15561c58d8cbb8674a21f9dd71a3816028d461ee26d . At that pre-publication checkpoint, production main remained unchanged.
 
 ## Beta 1 packaging
 
-The owner requested a GitHub beta release. Both 0.1.0-beta.1 images were built from `6ee7611716c0586df0be25cd98fed27828e27c4a` and verified publicly pullable. The release workflow qualifies the digest-pinned standalone Compose deployment with 20 contract tests, the web build, a real 50-layer slice, simulated controls and restart persistence before publishing any assets. It records the release commit, source commit and exact images in `release-manifest.json`, and distributes checksums plus a simulator-only G-code fixture. This limited beta qualification does not complete the pending hardware, Umbrel or Android acceptance work above. The production store PR stays unmerged.
+The owner requested a GitHub beta release. Both 0.1.0-beta.1 images were built from `6ee7611716c0586df0be25cd98fed27828e27c4a` and verified publicly pullable. The release workflow qualifies the digest-pinned standalone Compose deployment with 20 contract tests, the web build, a real 50-layer slice, simulated controls and restart persistence before publishing any assets. It records the release commit, source commit and exact images in `release-manifest.json`, and distributes checksums plus a simulator-only G-code fixture. This limited beta qualification does not complete the pending hardware, Umbrel or Android acceptance work above. That beta-release checkpoint kept the production store PR unmerged.
+
+## Carter Cloud publication
+
+The owner subsequently requested adding the Umbrel package to Carter Cloud. The store now lists 0.1.0-beta.1+umbrel.1 using the same digest-pinned images that passed the beta release checks. This authorizes store publication and does not qualify installation or printer actuation. Native Umbrel lifecycle tests remain pending; no app installation, printer upload, control command or configuration change is performed as part of publishing the listing.
+
+The store publication adds a lifecycle regression check for Umbrel exports: the worker secret uses the platform seed derivation directly because `exports.sh` is sourced before `APP_PASSWORD` is assigned. The suite now has 21 tests; the published beta image qualification above retains its historical 20-test count. Container runtime code/images are unchanged.
+
+The `+umbrel.1` build suffix distinguishes this corrected native packaging from the original GitHub beta archive. The API and UI continue to report 0.1.0-beta.1 because their tested runtime images are unchanged. Install the Carter Cloud listing for the corrected Umbrel export hook.
