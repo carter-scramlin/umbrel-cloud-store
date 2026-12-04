@@ -1,0 +1,51 @@
+name: ad5x-link-development
+services:
+  api:
+    build:
+      context: ..
+    image: ad5x-link:0.1.0-dev.1
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8393:8000"
+    environment:
+      AD5X_BOOTSTRAP_SECRET: ${AD5X_BOOTSTRAP_SECRET:?Set setup secret}
+      AD5X_PRINTER_URL: ${AD5X_PRINTER_URL:-}
+      AD5X_WORKER_URL: http://worker:8001
+      AD5X_WORKER_SECRET: ${AD5X_WORKER_SECRET:?Set worker secret}
+    volumes:
+      - data:/data
+      - blobs:/data/blobs
+    read_only: true
+    tmpfs: [/tmp:size=128m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    networks: [frontend,worker]
+  worker:
+    build:
+      context: ..
+      dockerfile: services/worker/Dockerfile
+    image: ad5x-link-worker:0.1.0-dev.1
+    init: true
+    restart: unless-stopped
+    environment:
+      AD5X_WORKER_SECRET: ${AD5X_WORKER_SECRET:?Set worker secret}
+    volumes:
+      - blobs:/inputs:ro
+    read_only: true
+    tmpfs: [/tmp:size=1536m,mode=1777]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 128
+    networks: [worker]
+volumes:
+  data:
+  blobs:
+networks:
+  frontend:
+  worker:
+    internal: true

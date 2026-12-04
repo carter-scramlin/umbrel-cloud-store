@@ -1,0 +1,24 @@
+# Implementation evidence — 0.1.0-dev.1
+
+This is a runnable development preview, not a completed product. The supplied product brief remains the full acceptance contract. The user chose community-store packaging instead of providing SSH access for a direct Umbrel deployment.
+
+| Milestone | Working evidence | Remaining acceptance |
+|---|---|---|
+| M0 | Development branch; complete supplied brief; bounded discovery; React UI, FastAPI and SQLite; deterministic mock adapter | Complete |
+| M1 | Real read-only printer status, nozzle, four explicit slots and camera JPEG; owner login, approved expiring scoped pairing; responsive browser checks at 360/390/430 and desktop | Umbrel installation/restart and actual remote phone tests pending; local containers used for deployment QA |
+| M2 | Content classification; original hash storage; separate sliced-archive extraction and plate selection; immutable resolved profile snapshots/export; real pinned Orca engine single-color smoke slice; XY G-code layer/tool preview; object tool assignment; scale, rotate, copies and arrangement; persistent jobs/library; upload-only adapter and stale mapping checks | Multicolor real-engine qualification, desktop output comparison, free XY placement, thumbnails and physical upload-only round trip pending. Imported custom user profiles are not yet qualified for server output |
+| M3 | Explicit state machine; durable idempotency; mapping confirmation expiry; printer identity/revision checks; upload-before-start and rechecks; ambiguous start reconciliation; typed pause/resume/cancel | Simulated and mocked contract tests only. All live actuation disabled by default. Load/unload, advanced controls and supervised physical tests pending |
+| M4 | Installable Python script plugin source-qualified against Orca 2.5.3; scoped companion uploader; shared project/job links; plugin shim tests | GUI installation/runtime untested. Plugin sends a current project copy; exact desktop-sliced artifacts use the companion. Material sync and in-Orca mapping UI pending |
+| M5 | Versioned local API/worker images; Umbrel manifest/Compose; private worker network; image CI; install/backup/rollback instructions | Registry publication/digest pin, draft PR CI, upgrade/rollback on Umbrel and secure remote Android PWA acceptance pending. No APK/share-intent/background notification implementation |
+
+## Automated verification
+
+18 tests currently cover explicit lane namespaces and sparse tools; archive traversal/binary/XXE errors; source/assignment preservation; foreign printer/nozzle/temperature rejection; stale mapping, missing/unknown material and sensors; duplicate/concurrent starts; upload loss/state change; ambiguous start outcomes; token scopes/revocation, approved one-time pairing and origin checks; restart state recovery; plugin registration and companion upload-only behavior. This count is updated when the release checks finish.
+
+Real hardware evidence is read-only API observation only: Moonraker state, slot reports, configured nozzle, and camera JPEG retrieval. Spool presence/colors have not been visually compared at the machine. No print, upload, macro, heater/motion command, firmware update, display-mode change or Klipper restart was sent.
+
+The pinned Trident 0.9.0 engine produced a ~150 KB G-code artifact from a generated 10 mm cube in a read-only, nonroot, network-disabled 2 CPU / 2 GB container. This qualifies engine execution, not print quality or compatibility with the user's proven custom tuning. Profile snapshots preserve custom G-code as data and reject executable post-processing. Engine logs/progress are bounded; numeric progress is not invented.
+
+## Next steps
+
+Finish container API→worker smoke and restart persistence; check CI and replace draft image references with actual published digests; validate an installation from the development store branch. Then qualify exported user profiles with representative single/multicolor projects and compare desktop semantics. Schedule supervised hardware categories separately before enabling live upload or physical controls. Remote PWA/Android-native features remain explicitly pending.
