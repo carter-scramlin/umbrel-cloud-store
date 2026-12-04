@@ -1,0 +1,38 @@
+manifestVersion: 2.0
+id: cartercloud-ad5x-link
+category: utilities
+name: AD5X Link
+version: "0.1.0-beta.1+umbrel.1"
+tagline: Prepare and monitor your ZMod AD5X
+description: >-
+  AD5X Link is an early beta for preparing files and monitoring a
+  Flashforge AD5X running ZMod. Use a responsive phone interface, four numbered
+  filament slots, a G-code layer preview, and persistent project history.
+
+
+  Connect your printer by private LAN IP for read-only temperatures, status,
+  slot reports and camera snapshots. A labeled simulator supports development.
+  The isolated headless Orca worker slices with explicitly imported AD5X profile
+  snapshots. Existing printer firmware, presets and display mode are preserved.
+
+
+  Physical printing, filament actions, remote Android access and the Orca plugin
+  still require qualification. No Android APK or background notifications are
+  included. This preview supports Intel/AMD (x86-64) Umbrel systems only.
+releaseNotes: "Beta 1, Umbrel packaging revision 1: seeded internal worker credentials. Real container slicing and simulated print controls verified. Live printer connection defaults to read-only; supervised hardware printing tests remain pending."
+developer: Carter Cloud
+website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-ad5x-link
+dependencies: []
+repo: https://github.com/carter-scramlin/umbrel-cloud-store
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+port: 8393
+gallery:
+  - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/ad5x-link-v0.1.0-beta.1/cartercloud-ad5x-link/docs/screenshots/live-filament-390.jpg
+path: ""
+defaultUsername: "owner"
+defaultPassword: "$APP_PASSWORD"
+icon: https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/ad5x-link-v0.1.0-beta.1/cartercloud-ad5x-link/icon.svg
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
+storage:
+  dataRoot: data

@@ -1,0 +1,119 @@
+name: AD5X Link beta release
+on:
+  push:
+    branches: ["codex/ad5x-link-dev"]
+    paths:
+      - "cartercloud-ad5x-link/release.json"
+      - ".github/workflows/ad5x-link-beta.yml"
+permissions:
+  contents: read
+concurrency:
+  group: ad5x-beta-release
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'carter-scramlin/umbrel-cloud-store'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cartercloud-ad5x-link/apps/web/package-lock.json
+      - run: pip install -r cartercloud-ad5x-link/requirements.lock
+      - run: PYTHONPATH=services/api pytest -q tests
+        working-directory: cartercloud-ad5x-link
+      - run: npm ci && npm run build
+        working-directory: cartercloud-ad5x-link/apps/web
+      - run: python tools/validate_package.py
+        working-directory: cartercloud-ad5x-link
+      - name: Read beta release metadata
+        id: meta
+        working-directory: cartercloud-ad5x-link
+        run: |
+          python - <<'PY'
+          import json,os,re
+          r=json.load(open('release.json'))
+          assert re.fullmatch(r'0\.1\.0-beta\.[1-9][0-9]*',r['version'])
+          assert r['tag']=='ad5x-link-v'+r['version']
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('tag='+r['tag']+'\nversion='+r['version']+'\n')
+          PY
+      - name: Pull exact beta images in simulator mode
+        working-directory: cartercloud-ad5x-link
+        run: |
+          python tools/beta_setup.py
+          docker compose --env-file .beta.env -f deploy/beta.yml up -d --no-build --pull always
+      - name: Resolve generated engine qualification profile
+        working-directory: cartercloud-ad5x-link
+        run: |
+          docker cp ad5x-link-beta-worker-1:/opt/orcaslicer/resources/profiles /tmp/ad5x-profiles
+          python tools/export_profiles.py /tmp/unused --catalog /tmp/ad5x-profiles --machine 'Flashforge AD5X 0.4 nozzle' --process '0.20mm Standard @FF AD5X' --filament 'Flashforge PLA Basic @FF AD5X' --out /tmp/qa-profile.json
+      - name: Slice, simulate controls and verify restart
+        working-directory: cartercloud-ad5x-link
+        run: |
+          python tools/smoke_containers.py --server http://127.0.0.1:8393 --env-file .beta.env --profile /tmp/qa-profile.json --model fixtures/cube.stl --result /tmp/ad5x-smoke.json
+          docker compose --env-file .beta.env -f deploy/beta.yml restart api
+          python tools/smoke_containers.py --server http://127.0.0.1:8393 --env-file .beta.env --result /tmp/ad5x-smoke.json --check-only
+          python - <<'PY'
+          import json,httpx,subprocess
+          r=json.load(open('release.json'))
+          assert httpx.get('http://127.0.0.1:8393/health/ready').json()=={'ok':True,'mode':'mock','version':r['version']}
+          sha=json.load(open('/tmp/ad5x-smoke.json'))['artifact_hash']
+          assert len(sha)==64 and all(c in 'abcdef0123456789' for c in sha)
+          subprocess.run(['docker','cp','ad5x-link-beta-api-1:/data/blobs/'+sha,'/tmp/simulator-only.gcode'],check=True)
+          PY
+      - name: Package checked beta assets
+        working-directory: cartercloud-ad5x-link
+        run: python tools/package_release.py --smoke /tmp/ad5x-smoke.json --fixture /tmp/simulator-only.gcode --out ../release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ad5x-beta-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+      - name: Stop test containers
+        if: always()
+        working-directory: cartercloud-ad5x-link
+        run: docker compose --env-file .beta.env -f deploy/beta.yml down
+  publish:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ad5x-beta-release-assets
+          path: release
+      - name: Verify asset checksums
+        run: sha256sum --check SHA256SUMS
+        working-directory: release
+      - name: Publish beta prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.qualify.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft,targetCommitish > /tmp/existing-release.json 2>/dev/null; then
+            python - <<'PY'
+          import json,os
+          r=json.load(open('/tmp/existing-release.json'))
+          assert r['isDraft'] and r['targetCommitish']==os.environ['RELEASE_SHA'],'Refusing to modify a published or differently targeted release.'
+          PY
+          else
+            gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" --title "AD5X Link $RELEASE_VERSION" --draft --prerelease --latest=false --notes-file release/BETA_TESTING.md
+          fi
+          gh release upload "$RELEASE_TAG" release/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          gh release view "$RELEASE_TAG" --json url,isPrerelease,isDraft,publishedAt,assets

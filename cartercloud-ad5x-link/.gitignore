@@ -1,0 +1,14 @@
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+.data/
+*.db*
+
+*.tsbuildinfo
+
+.ci.env
+
+.beta.env

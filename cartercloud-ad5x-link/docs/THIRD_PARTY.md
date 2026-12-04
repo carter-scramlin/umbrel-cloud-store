@@ -1,0 +1,5 @@
+# Engine and source provenance
+
+AD5X Link source is AGPL-3.0. The worker derives from Trident Studio v0.9.0, pinned image digest sha256:64c17bd5161ed425a6f3c07fb0beb83913131ca4d8efa8efc3f899a050dec764. Trident source: https://github.com/mugenoesis/Trident/tree/780c84bc23e861bdb9dc339e765dddf922f33e6b . Its engine build reports Pseudorca commit d27b1cd5498417dbe6d16b25daffae31a4ca2594: https://github.com/mugenoesis/Pseudorca/tree/d27b1cd5498417dbe6d16b25daffae31a4ca2594 . Build instructions and dependencies are in Trident's docker/Dockerfile and pinned submodules. Retain the source, this provenance, licenses and build instructions with any image distribution. No engine binary is copied into this repository.
+
+PancakeSlicer v0.5.8 was inspected as a candidate but is not embedded or modified. The Orca plugin follows inspected official v2.5.3 capability interfaces; no Orca fork is required. React, Vite, Lucide, FastAPI, SQLite and Python dependency versions are locked in package-lock.json and requirements.lock; their upstream licenses continue to apply.

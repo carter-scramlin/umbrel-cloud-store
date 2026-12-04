@@ -1,0 +1,59 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-ad5x-link_server_1
+      APP_PORT: 8000
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    network_mode: none
+    restart: "no"
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "mkdir -p /data/blobs && chown -R 1000:1000 /data && chmod 700 /data"]
+  server:
+    image: ghcr.io/carter-scramlin/ad5x-link:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:f115417ea91cf798fd9b4ddfe55392937ba55570f6eee2a3f14ccbdd5a523c5e
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      AD5X_BOOTSTRAP_SECRET: ${APP_PASSWORD}
+      AD5X_WORKER_SECRET: ${APP_AD5X_WORKER_SECRET}
+      AD5X_WORKER_URL: http://worker:8001
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    read_only: true
+    tmpfs: [/tmp:size=128m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    networks: [default, slicer]
+  worker:
+    image: ghcr.io/carter-scramlin/ad5x-link-worker:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:57a93943fcebe7576b18eabe57042c8c676639ea6ce0036efa2f9ac41575c445
+    platform: linux/amd64
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      AD5X_WORKER_SECRET: ${APP_AD5X_WORKER_SECRET}
+    volumes:
+      - ${APP_DATA_DIR}/data/blobs:/inputs:ro
+    read_only: true
+    tmpfs: ["/tmp:size=1536m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 128
+    networks: [slicer]
+networks:
+  slicer:
+    internal: true

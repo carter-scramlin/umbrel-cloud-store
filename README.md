@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, and **OctoEverywhere** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, and **AD5X Link (beta)** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -238,6 +238,21 @@ It runs the OrcaSlicer engine in a phone-friendly web UI and uploads to
 Moonraker. See the [package guide](cartercloud-trident/README.md) for Z-Mod
 AD5X setup and the hourly release tracker.
 
+## AD5X Link (beta)
+
+Install **AD5X Link** from Carter Cloud on port **8393** (Intel/AMD hosts).
+Version **0.1.0-beta.1+umbrel.1** includes the web app, persistent library, real isolated
+slicer and a labeled printer simulator. Sign in with the app password shown in
+Umbrel, then begin in simulator mode. An existing AD5X can be connected by its
+private Moonraker IP for read-only status, four-slot reports and camera.
+
+Physical upload/printing, filament controls, Umbrel lifecycle behavior and remote
+Android access remain unqualified. Live upload/control are disabled by default.
+Existing printer firmware, display mode, presets and other apps are preserved.
+See the [setup and limits](cartercloud-ad5x-link/README.md),
+[beta test guide](cartercloud-ad5x-link/docs/BETA_TESTING.md), and
+[GitHub beta downloads](https://github.com/carter-scramlin/umbrel-cloud-store/releases/tag/ad5x-link-v0.1.0-beta.1).
+
 ## OctoEverywhere
 
 Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, enter your Klipper/Moonraker printer's LAN IPv4 address and follow the account pairing link in the logs. Supports the ZMOD-enabled AD5X through Moonraker. See the [setup and limitations](cartercloud-octoeverywhere/README.md).
@@ -252,6 +267,7 @@ Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, ent
 | T3 Code | 8387 (HTTPS) | None |
 | PancakeSlicer | 8389 | None |
 | Trident Studio | 8392 | None |
+| AD5X Link (beta) | 8393 | None |
 | OctoEverywhere | 8391 | None |
 | Umbrel Drive | 8390 (HTTPS) | None |
 | Umbrel Drive Preview | 8388 (HTTPS) | None |

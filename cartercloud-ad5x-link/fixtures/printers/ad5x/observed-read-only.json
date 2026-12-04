@@ -1,0 +1,87 @@
+{
+  "verification": "Real read-only API response observed 2026-12-04; spool identity not physically checked",
+  "zmod_color": {
+    "ifs": false,
+    "display": true,
+    "color_limit": 4,
+    "valid_types": [
+      "PLA",
+      "ABS",
+      "PETG",
+      "TPU",
+      "PLA-CF",
+      "PETG-CF",
+      "SILK",
+      "?"
+    ],
+    "hidden_types": [],
+    "extruder_sensor": false,
+    "total_tools": 1,
+    "active_tool_id": -1,
+    "slots": [
+      {
+        "ID": "1",
+        "Material": "PLA",
+        "Color": "dark green",
+        "HEX": "067749",
+        "hasFilament": true
+      },
+      {
+        "ID": "2",
+        "Material": "PLA",
+        "Color": "gray",
+        "HEX": "898989",
+        "hasFilament": true
+      },
+      {
+        "ID": "3",
+        "Material": "PLA",
+        "Color": "light blue",
+        "HEX": "75D9F3",
+        "hasFilament": true
+      },
+      {
+        "ID": "4",
+        "Material": "PLA",
+        "Color": "white",
+        "HEX": "FFFFFF",
+        "hasFilament": true
+      }
+    ],
+    "channel": 3
+  },
+  "lane_data": {
+    "lane1": {
+      "lane": "0",
+      "material": "PLA",
+      "color": "#067749",
+      "name": "PLA",
+      "spool_id": null
+    },
+    "lane2": {
+      "lane": "1",
+      "material": "PLA",
+      "color": "#898989",
+      "name": "PLA",
+      "spool_id": null
+    },
+    "lane3": {
+      "lane": "2",
+      "material": "PLA",
+      "color": "#75D9F3",
+      "name": "PLA",
+      "spool_id": null
+    },
+    "lane4": {
+      "lane": "3",
+      "material": "PLA",
+      "color": "#FFFFFF",
+      "name": "PLA",
+      "spool_id": null
+    }
+  },
+  "nozzle": 0.4,
+  "features": [
+    "print_start_tools"
+  ]
+}
