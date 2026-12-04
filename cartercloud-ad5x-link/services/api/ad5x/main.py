@@ -16,7 +16,7 @@ from .files import classify, selected_gcode, gcode_info, preview, MAX_FILE, assi
 from .jobs import Jobs
 from .printer import MoonrakerPrinter, MockPrinter
 
-VERSION='0.1.0-dev.1'
+VERSION='0.1.0-beta.1'
 
 
 class PrinterSettings(BaseModel):

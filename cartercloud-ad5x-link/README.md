@@ -1,6 +1,8 @@
-# AD5X Link — development preview
+# AD5X Link — 0.1.0-beta.1
 
 Prepare files and monitor a ZMod Flashforge AD5X from a phone-friendly React PWA. Python FastAPI stores projects, profile snapshots, artifacts and jobs in SQLite. A separate pinned headless Orca worker performs flat-layer slicing. The phone never holds printer credentials.
+
+**Early beta.** See [beta testing instructions](docs/BETA_TESTING.md) for download and setup.
 
 **Live printer connections default to read-only.** Real status, four-slot reports and camera snapshots were observed on the owner's printer. Print transactions are simulator/contract-tested; physical print and filament operations are not hardware-qualified. See [implementation evidence](docs/IMPLEMENTATION_STATUS.md) and the full [product brief](docs/PRODUCT_SPEC.md).
 
