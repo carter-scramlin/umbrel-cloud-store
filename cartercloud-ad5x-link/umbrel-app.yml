@@ -26,7 +26,8 @@ dependencies: []
 repo: https://github.com/carter-scramlin/umbrel-cloud-store
 support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
 port: 8393
-gallery: []
+gallery:
+  - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-ad5x-link/docs/screenshots/live-filament-390.jpg
 path: ""
 defaultUsername: "owner"
 defaultPassword: "$APP_PASSWORD"

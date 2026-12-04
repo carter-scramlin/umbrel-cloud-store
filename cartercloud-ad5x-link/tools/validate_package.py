@@ -14,6 +14,7 @@ for name,service in compose['services'].items():
     assert service['read_only'] and service['cap_drop']==['ALL']
     assert service['security_opt']==['no-new-privileges:true']
     assert service['platform']=='linux/amd64'
+    assert all(isinstance(m,str) and m.startswith('/tmp:') for m in service.get('tmpfs',[]))
     assert ':latest' not in service['image']
     for volume in service.get('volumes',[]):
         assert volume.startswith(('${APP_DATA_DIR}/data:','${APP_DATA_DIR}/data/blobs:')) and 'docker.sock' not in volume

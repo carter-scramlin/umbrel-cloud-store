@@ -36,6 +36,8 @@ PYTHONPATH=services/api python tools/generate_contracts.py
 python tools/package_desktop.py
 ```
 
+A profile import records the engine default `filament_is_support=false` when that field is absent. All logical filaments map to the AD5X single nozzle in the slicer; physical IFS slot mapping remains a separate confirmed transaction.
+
 The Python/TypeScript locks and container base digests are pinned. Schema/types live in `packages/contracts/openapi.json` and `apps/web/src/contracts.ts`. Keep one API process; do not scale Uvicorn workers. The SQLite operation record and application lock serialize starts; service startup recovers interrupted states without sending commands.
 
 [Desktop integration](integrations/orca-plugin/README.md) · [Backup, upgrades and rollback](docs/OPERATIONS.md) · [Engine provenance and licenses](docs/THIRD_PARTY.md) · [Discovery](docs/DISCOVERY.md)

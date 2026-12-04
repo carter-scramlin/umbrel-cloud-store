@@ -57,7 +57,9 @@ def gcode_info(data):
     layers = len(re.findall(r'^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)', text, re.M))
     temp = [float(v) for v in re.findall(r'^\s*M(?:104|109)\s+[^\n;]*?S(\d+(?:\.\d+)?)', text, re.M)]
     bed = [float(v) for v in re.findall(r'^\s*M(?:140|190)\s+[^\n;]*?S(\d+(?:\.\d+)?)', text, re.M)]
-    return {'tools': tools, 'config': config, 'layers': layers, 'max_nozzle_temp': max(temp, default=None), 'max_bed_temp': max(bed, default=None), 'estimated': True}
+    estimate=re.search(r'^;\s*estimated printing time \(normal mode\)\s*=\s*(.+)$',text,re.M)
+    used=re.search(r'^;\s*total filament used \[g\]\s*=\s*(.+)$',text,re.M)
+    return {'tools': tools, 'config': config, 'layers': layers, 'estimated_time':estimate[1].strip() if estimate else None,'estimated_filament_g':used[1].strip() if used else None, 'max_nozzle_temp': max(temp, default=None), 'max_bed_temp': max(bed, default=None), 'estimated': True}
 
 
 def classify(data, name):
@@ -132,15 +134,18 @@ def preview(data, maximum=120000):
     x = y = z = e = 0.0
     absolute_xyz = absolute_e = True
     tool = 0
+    seen_layer=False
     for line in data.decode('utf-8', errors='replace').splitlines():
         if line.startswith((';LAYER_CHANGE', '; CHANGE_LAYER')):
-            if layers[-1]: layers.append([])
+            if not seen_layer: layers=[[]]
+            else: layers.append([])
+            seen_layer=True
         code = line.split(';')[0].strip()
         if code in ['G90', 'G91']: absolute_xyz = code == 'G90'
         if code in ['M82', 'M83']: absolute_e = code == 'M82'
         if re.fullmatch(r'T\d+', code): tool = int(code[1:])
         if not re.match(r'G(?:0|1|92)\s', code): continue
-        values = {k: float(v) for k,v in re.findall(r'([XYZE])(-?\d+(?:\.\d+)?)', code)}
+        values = {k: float(v) for k,v in re.findall(r'([XYZE])(-?(?:\d+(?:\.\d*)?|\.\d+))', code)}
         if code.startswith('G92'):
             e = values.get('E',e); continue
         nx = values.get('X', x) if absolute_xyz else x + values.get('X', 0)

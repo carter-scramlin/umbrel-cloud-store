@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.lock && mkdir -p /data/blobs && c
 COPY services/api/ ./
 COPY --from=web /build/dist /app/static
 USER 1000:1000
+RUN AD5X_DATA=/tmp/ad5x-build-test AD5X_BOOTSTRAP_SECRET=disposable-build-only-test python -c "from ad5x.main import create_app; create_app()" && rm -rf /tmp/ad5x-build-test
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"
 CMD ["uvicorn","ad5x.main:create_app","--factory","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]

@@ -81,7 +81,9 @@ async def slice_model(request:Request):
                 # Only explicitly supported, bounded UI settings become CLI arguments.
                 layer={'draft':.28,'standard':.2,'fine':.12}[settings['quality']]
                 density={'light':10,'standard':15,'strong':30}[settings['strength']]
-                cmd=[ENGINE,'--logfile',str(work/'engine.log'),'--slice',str(settings['plate']),'--datadir',str(datadir),'--outputdir',str(output),'--load-settings',str(paths[0])+';'+str(paths[1]),'--load-filaments',';'.join(str(p) for p in paths[2:]),'--arrange=1',f'--layer-height={layer}',f'--sparse-infill-density={density}%',f'--enable-support={int(settings["supports"])}',f'--scale={settings["scale"]}',f'--rotate={settings["rotation"]}',f'--repetitions={settings["copies"]}',str(model)]
+                cmd=[ENGINE,'--logfile',str(work/'engine.log'),'--slice',str(settings['plate']),'--datadir',str(datadir),'--outputdir',str(output),'--load-settings',str(paths[0])+';'+str(paths[1]),'--load-filaments',';'.join(str(p) for p in paths[2:]),'--arrange=1','--ensure-on-bed=1',f'--layer-height={layer}',f'--sparse-infill-density={density}%',f'--enable-support={int(settings["supports"])}',f'--scale={settings["scale"]}',f'--rotate={settings["rotation"]}',f'--repetitions={settings["copies"]}',str(model)]
+                if len(profile['filaments'])>1:
+                    cmd[-1:-1]=['--filament-map='+','.join('1' for _ in profile['filaments']),'--filament-map-mode=Manual','--allow-multicolor-oneplate=1']
                 if project.get('object_tools'):
                     cmd[-1:-1]=['--load-filament-ids',str(project['object_tools']['model']+1)]
                 process=await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,start_new_session=True,cwd=work,env={**os.environ,'HOME':str(work),'TMPDIR':str(work)})

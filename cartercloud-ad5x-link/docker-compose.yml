@@ -47,7 +47,7 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/blobs:/inputs:ro
     read_only: true
-    tmpfs: [/tmp:size=1536m,mode=1777]
+    tmpfs: ["/tmp:size=1536m,mode=1777"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 2g

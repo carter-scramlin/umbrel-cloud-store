@@ -97,7 +97,9 @@ def create_app(data=None,printer=None,bootstrap=None):
             if request.headers.get('content-type') and 'content-length' not in request.headers:
                 return JSONResponse({'error':{'code':'length_required','message':'Send a bounded Content-Length.'}},status_code=411)
             origin=request.headers.get('origin')
-            if origin and origin!=str(request.base_url).rstrip('/'):
+            allowed_origins={str(request.base_url).rstrip('/')}
+            if os.environ.get('AD5X_PUBLIC_ORIGIN'): allowed_origins.add(os.environ['AD5X_PUBLIC_ORIGIN'].rstrip('/'))
+            if origin and origin not in allowed_origins:
                 return JSONResponse({'error':{'code':'origin_rejected','message':'Use the same origin for API requests.'}},status_code=403)
         response=await call_next(request)
         response.headers['X-Content-Type-Options']='nosniff'
@@ -115,7 +117,7 @@ def create_app(data=None,printer=None,bootstrap=None):
     async def login(body:Login,request:Request):
         token=auth.login(request,body.secret)
         response=JSONResponse({'ok':True})
-        response.set_cookie('ad5x_session',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=86400)
+        response.set_cookie('ad5x_session',token,httponly=True,samesite='strict',secure=request.url.scheme=='https' or os.environ.get('AD5X_PUBLIC_ORIGIN','').startswith('https://'),max_age=86400)
         return response
     @app.get('/api/v1/auth/session')
     async def session(request:Request):
@@ -269,7 +271,12 @@ def create_app(data=None,printer=None,bootstrap=None):
         forbidden={'post_process','post_process_script','host_type','print_host','printhost_apikey','printhost_password','printhost_user','printer_agent','printer_agent_config'}
         for section in [raw['printer'],raw['process'],*raw['filaments']]:
             if section.get('inherits'): raise Fault('unresolved_profile','Resolve all inherited settings before importing a snapshot.',422)
-            if forbidden.intersection(section): raise Fault('unsafe_profile','Remove host credentials, plugin settings and executable post-processing from the export.',422)
+            if any(section.get(key) for key in forbidden): raise Fault('unsafe_profile','Remove host credentials, plugin settings and executable post-processing from the export.',422)
+        raw['normalizations']=[]
+        for filament in raw['filaments']:
+            if 'filament_is_support' not in filament:
+                filament['filament_is_support']=['0']
+                raw['normalizations'].append('Absent filament_is_support resolved to engine default false')
         raw.update(id=uid(),version=digest(raw),created=time.time())
         return store.put('profile',raw)
     @app.get('/api/v1/profiles/{ident}/export')
@@ -345,7 +352,8 @@ def create_app(data=None,printer=None,bootstrap=None):
                     if r.status_code!=200: raise Fault('slice_failed','The slicing engine rejected this model or profile.')
                     artifact=r.content
                     info=gcode_info(artifact)
-                    ts=[{'tool':t,'material':(profile['filaments'][t].get('filament_type',[None])[0] if t<len(profile['filaments']) else None),'color':None} for t in info['tools']]
+                    colors=info['config'].get('filament_colour','').split(';')
+                    ts=[{'tool':t,'material':(profile['filaments'][t].get('filament_type',[None])[0] if t<len(profile['filaments']) else None),'color':colors[t] if t<len(colors) and colors[t] else None} for t in info['tools']]
                     current=store.get('job',j['id'])
                     if current['state']=='SLICING': jobs.update(current,state='READY',artifact_hash=store.blob(artifact),gcode_info=info,tools=ts,engine={'name':'Trident / headless Orca','version':r.headers.get('X-Engine-Version','unknown')})
             except asyncio.CancelledError: raise
@@ -375,6 +383,6 @@ def create_app(data=None,printer=None,bootstrap=None):
                 yield 'data: '+json.dumps(data)+'\n\n'
                 await asyncio.sleep(5)
         return StreamingResponse(stream(),media_type='text/event-stream')
-    static=Path(os.environ.get('AD5X_STATIC',str(Path(__file__).parents[3]/'apps/web/dist')))
+    static=Path(os.environ.get('AD5X_STATIC') or (Path(__file__).parents[3]/'apps/web/dist' if len(Path(__file__).parents)>3 else '/app/static'))
     if static.exists(): app.mount('/',StaticFiles(directory=static,html=True),name='web')
     return app

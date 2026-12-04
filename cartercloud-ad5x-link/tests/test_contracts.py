@@ -206,3 +206,14 @@ def test_real_response_fixture_uses_explicit_ids():
     slots=parse_slots(fixture['zmod_color'],fixture['lane_data'])
     assert [s['color'] for s in slots]==['#067749','#898989','#75D9F3','#FFFFFF']
     assert all(s['lane_verified'] for s in slots)
+
+
+def test_gcode_preview_parses_omitted_leading_zero_and_relative_extrusion():
+    data=b'M83\n;LAYER_CHANGE\nG1 X1 Y1\nG1 X2 Y1 E.035\n;LAYER_CHANGE\nG1 X2 Y2 E.032\n'
+    result=preview(data)
+    assert len(result['layers'])==2 and all(len(layer)==1 for layer in result['layers'])
+
+
+def test_preview_excludes_startup_purge_from_layer_count():
+    data=b'M83\nG1 X0 Y0\nG1 X10 E1\n;LAYER_CHANGE\nG1 X11 E.1\n;LAYER_CHANGE\nG1 Y1 E.1\n'
+    assert len(preview(data)['layers'])==2
