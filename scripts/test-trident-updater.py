@@ -19,7 +19,7 @@ with TemporaryDirectory() as temp:
         return [(app / name).read_text() for name in names]
 
     baseline = snapshot()
-    current = baseline[0].split('version: "', 1)[1].split('"')[0]
+    current = baseline[0].split('version: "', 1)[1].split('"')[0].split("+", 1)[0]
     next_tag = f"{updater.version(current)[0]+1}.0.0"
     release = {"tag_name": f"v{next_tag}"}
 

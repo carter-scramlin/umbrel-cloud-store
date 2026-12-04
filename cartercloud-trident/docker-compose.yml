@@ -11,18 +11,37 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data:/data
     command: [sh, -ec, "mkdir -p /data/models /data/output /data/orcaslicer-datadir && chown 1000:1000 /data/models /data/output /data/orcaslicer-datadir"]
+  bootstrap:
+    image: &trident_image mugenoesis/trident:0.9.0@sha256:64c17bd5161ed425a6f3c07fb0beb83913131ca4d8efa8efc3f899a050dec764
+    platform: linux/amd64
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    entrypoint: [/bin/sh, -ec]
+    command: ["install -m 0555 /entrypoint.sh /bootstrap/entrypoint.sh"]
+    volumes:
+      - bootstrap:/bootstrap
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
   server:
-    image: mugenoesis/trident:0.9.0@sha256:64c17bd5161ed425a6f3c07fb0beb83913131ca4d8efa8efc3f899a050dec764
+    image: *trident_image
     platform: linux/amd64
     user: "1000:1000"
+    entrypoint: [/bootstrap/entrypoint.sh]
+    command: [serve]
     init: true
     restart: on-failure
     depends_on:
+      bootstrap:
+        condition: service_completed_successfully
       permissions:
         condition: service_completed_successfully
     environment:
       HOME: /data/orcaslicer-datadir
     volumes:
+      - bootstrap:/bootstrap:ro
       - ${APP_DATA_DIR}/data/models:/data/models
       - ${APP_DATA_DIR}/data/output:/data/output
       - ${APP_DATA_DIR}/data/orcaslicer-datadir:/data/orcaslicer-datadir
@@ -30,3 +49,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  bootstrap:

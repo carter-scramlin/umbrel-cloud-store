@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: cartercloud-trident
 category: files
 name: Trident Studio
-version: "0.9.0"
+version: "0.9.0+umbrel.1"
 tagline: Slice 3D prints from your phone
 description: >-
   Trident Studio runs the OrcaSlicer engine on Umbrel with a phone-friendly
@@ -16,7 +16,7 @@ description: >-
 
 
   New stable releases are checked hourly. Install offered updates in Umbrel.
-releaseNotes: "Trident Studio 0.9.0. Release details: https://github.com/mugenoesis/Trident/releases/tag/v0.9.0"
+releaseNotes: "Trident Studio 0.9.0. Fix container startup on Umbrel. Upstream release: https://github.com/mugenoesis/Trident/releases/tag/v0.9.0"
 developer: mugenoesis
 website: https://github.com/mugenoesis/Trident
 dependencies: []
