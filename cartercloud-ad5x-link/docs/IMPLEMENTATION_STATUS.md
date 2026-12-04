@@ -1,6 +1,6 @@
-# Implementation evidence — 0.1.0-dev.1
+# Implementation evidence — 0.1.0-beta.1
 
-This is a runnable development preview, not a completed product. The supplied product brief remains the full acceptance contract. The user chose community-store packaging instead of providing SSH access for a direct Umbrel deployment.
+This is a runnable early beta, not a completed product. The supplied product brief remains the full acceptance contract. The user chose community-store packaging instead of providing SSH access for a direct Umbrel deployment.
 
 | Milestone | Working evidence | Remaining acceptance |
 |---|---|---|
@@ -28,3 +28,7 @@ Desktop transport through Umbrel app-proxy authentication has not been verified.
 ## Delivery checkpoint
 
 Draft PR: https://github.com/carter-scramlin/umbrel-cloud-store/pull/1 . Source build: fdb6048fbaeb65ed7a16bbb0a67c168b309ccbab . Successful published-image CI: https://github.com/carter-scramlin/umbrel-cloud-store/actions/runs/47424138625 . API digest: sha256:16431e932b3eb780f5bf69126317c210029ceaeafc97fdc16d32147ddf227136 . Worker digest: sha256:3f8e76ab4b5ebc7f96c7b15561c58d8cbb8674a21f9dd71a3816028d461ee26d . Production main remains unchanged.
+
+## Beta 1 packaging
+
+The owner requested a GitHub beta release. Both 0.1.0-beta.1 images were built from `6ee7611716c0586df0be25cd98fed27828e27c4a` and verified publicly pullable. The release workflow qualifies the digest-pinned standalone Compose deployment with 20 contract tests, the web build, a real 50-layer slice, simulated controls and restart persistence before publishing any assets. It records the release commit, source commit and exact images in `release-manifest.json`, and distributes checksums plus a simulator-only G-code fixture. This limited beta qualification does not complete the pending hardware, Umbrel or Android acceptance work above. The production store PR stays unmerged.

@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0-beta.1",
+  "tag": "ad5x-link-v0.1.0-beta.1",
+  "imageSourceCommit": "6ee7611716c0586df0be25cd98fed27828e27c4a",
+  "imageQualificationRun": "https://github.com/carter-scramlin/umbrel-cloud-store/actions/runs/47435011192",
+  "platform": "linux/amd64",
+  "images": {
+    "api": "ghcr.io/carter-scramlin/ad5x-link:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:f115417ea91cf798fd9b4ddfe55392937ba55570f6eee2a3f14ccbdd5a523c5e",
+    "worker": "ghcr.io/carter-scramlin/ad5x-link-worker:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:57a93943fcebe7576b18eabe57042c8c676639ea6ce0036efa2f9ac41575c445"
+  }
+}

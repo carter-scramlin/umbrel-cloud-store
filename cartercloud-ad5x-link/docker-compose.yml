@@ -12,7 +12,7 @@ services:
       - ${APP_DATA_DIR}/data:/data
     command: [sh, -ec, "mkdir -p /data/blobs && chown -R 1000:1000 /data && chmod 700 /data"]
   server:
-    image: ghcr.io/carter-scramlin/ad5x-link:sha-fdb6048fbaeb65ed7a16bbb0a67c168b309ccbab@sha256:16431e932b3eb780f5bf69126317c210029ceaeafc97fdc16d32147ddf227136
+    image: ghcr.io/carter-scramlin/ad5x-link:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:f115417ea91cf798fd9b4ddfe55392937ba55570f6eee2a3f14ccbdd5a523c5e
     platform: linux/amd64
     user: "1000:1000"
     init: true
@@ -34,7 +34,7 @@ services:
     cpus: 1
     networks: [default, slicer]
   worker:
-    image: ghcr.io/carter-scramlin/ad5x-link-worker:sha-fdb6048fbaeb65ed7a16bbb0a67c168b309ccbab@sha256:3f8e76ab4b5ebc7f96c7b15561c58d8cbb8674a21f9dd71a3816028d461ee26d
+    image: ghcr.io/carter-scramlin/ad5x-link-worker:sha-6ee7611716c0586df0be25cd98fed27828e27c4a@sha256:57a93943fcebe7576b18eabe57042c8c676639ea6ce0036efa2f9ac41575c445
     platform: linux/amd64
     user: "1000:1000"
     init: true
