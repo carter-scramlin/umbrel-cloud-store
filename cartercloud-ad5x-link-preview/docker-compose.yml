@@ -14,7 +14,7 @@ services:
       - ${APP_DATA_DIR}/data:/data
     command: [sh, -ec, "chown 10001:10001 /data && chmod 700 /data"]
   server:
-    image: ghcr.io/carter-scramlin/ad5x-link-preview:0.1.0-dev.2-12e9dadc8087fab8e5594e5942048a2ce15a838a@sha256:076e3adbae3477170a3d519c941bffd05da45344a96ead08001bcaddf496aec0
+    image: ghcr.io/carter-scramlin/ad5x-link-preview:0.1.0-dev.2-40c5a9afdd36b63c99bf416feda754f9d4a5a595@sha256:e262ea43ee57bcc5dd1846346c40949ffd7e02d42243329364e0e83ff6faef98
     user: "10001:10001"
     init: true
     restart: on-failure

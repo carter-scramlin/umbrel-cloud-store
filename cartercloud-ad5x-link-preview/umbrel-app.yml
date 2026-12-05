@@ -16,7 +16,7 @@ environment:
     note: "Enter your verified Moonraker origin only when selecting live mode. No printer address is preconfigured. An empty origin in live mode fails startup."
 category: utilities
 name: AD5X Link Preview
-version: "0.1.0-dev.2"
+version: "0.1.0-dev.3"
 tagline: Read-only AD5X monitoring and planar slicing
 description: >-
   Discover models from Printables and MakerWorld, keep immutable originals on
@@ -37,7 +37,7 @@ description: >-
   storage, planar STL slicing and G-code preview use the already installed
   PancakeSlicer service. No second engine or shared writable slicer volume is used.
   Physical upload, start, printer control and filament actions remain disabled.
-releaseNotes: "Separate redesigned development preview with real model discovery, in-app slicing settings and the existing Pancake engine. Commit-tagged/digest-pinned amd64 image passed authenticated model storage, restart and container-recreation checks. Physical printer operations remain disabled; this is not a hardware-qualified release."
+releaseNotes: "Qualifies the independently verified PancakeSlicer 0.5.11 identity and typed JSON software-job contract while retaining pinned 0.5.8 support. Actual engine tests verify upload, planar slicing, settings changes, artifact download and unchanged shared library. Updated amd64 image passes authenticated storage, restart and recreation checks. No Pancake downgrade or reconfiguration; physical printer operations remain disabled."
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/ad5x-link
 dependencies: [cartercloud-pancakeslicer]

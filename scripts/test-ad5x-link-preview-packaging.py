@@ -68,7 +68,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_manifest_credentials_settings_and_dependency(self):
         manifest = yaml.safe_load((APP / 'umbrel-app.yml').read_text())
-        self.assertEqual(manifest['version'], '0.1.0-dev.2')
+        self.assertEqual(manifest['version'], '0.1.0-dev.3')
         self.assertEqual(manifest['id'], APP.name)
         self.assertEqual(manifest['name'], 'AD5X Link Preview')
         self.assertEqual(manifest['port'], 8394)
