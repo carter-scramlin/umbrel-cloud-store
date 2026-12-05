@@ -9,7 +9,7 @@ manifest = yaml.safe_load((root / 'umbrel-app.yml').read_text())
 compose = yaml.safe_load((root / 'docker-compose.yml').read_text())
 services = compose['services']
 assert manifest['id'] == root.name and manifest['port'] == 8394
-assert manifest['version'] == '0.1.0-dev.2'
+assert manifest['version'] == '0.1.0-dev.3'
 assert manifest['storage'] == {'dataRoot': 'data'}
 assert manifest['dependencies'] == ['cartercloud-pancakeslicer']
 assert manifest['deterministicPassword'] is True

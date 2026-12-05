@@ -99,27 +99,37 @@ success is separate evidence and does not establish native preview installation.
 ## Published image gate
 
 The parent verified successful run
-[47556714950](https://github.com/carter-scramlin/ad5x-link/actions/runs/47556714950)
-at source commit `12e9dadc8087fab8e5594e5942048a2ce15a838a`. It built and
+[47559617768](https://github.com/carter-scramlin/ad5x-link/actions/runs/47559617768)
+at source commit `40c5a9afdd36b63c99bf416feda754f9d4a5a595`. It built and
 exercised the actual image before publication, including an authenticated STL
 import and exact metadata/original-byte/hash readback after restart and after
 container recreation against the same owned volume. Missing and wrong tokens
 were rejected at each stage; no printer or slicer was contacted by this gate.
 
 Compose is now pinned to the commit-specific tag and independently read-back
-manifest digest `sha256:076e3adbae3477170a3d519c941bffd05da45344a96ead08001bcaddf496aec0`.
+manifest digest `sha256:e262ea43ee57bcc5dd1846346c40949ffd7e02d42243329364e0e83ff6faef98`.
 Anonymous registry manifest/config reads verified that digest, source/revision
 labels, nonroot user and `linux/amd64` configuration. The manifest is enabled
 for the approved fresh preview installation. ARM support is not established.
 The old beta image/package access settings were not changed.
 
-Local full source tests: 311 passed, 2 opt-in skipped, 36 subtests. Web tests:
+Local full source tests: 530 passed, 2 opt-in skipped, 36 subtests. Web tests:
 160 passed, production build and four responsive widths passed. Production-only
 npm audit returned zero findings; developer dependencies retain one moderate
 and two critical affected package records requiring a controlled Vitest upgrade.
 No Node dependencies or test workers are copied into the final runtime stage.
 
 ## Native qualification
+
+The initial native installation passed protected proxy/app authentication and
+real model discovery/import, with metadata/provenance and the generated password
+stable across a preview-only restart. Independently installed Pancake 0.5.11
+then required newly qualified provenance and typed JSON job submission. This
+package update adds that exact compatibility while retaining pinned 0.5.8.
+Both real software-engine integration tests passed; the updated native browser
+workflow still must be exercised after deployment. The image tag retains its
+original development-build prefix; the complete commit SHA and digest identify
+the exact runtime, independently of this package's version 0.1.0-dev.3.
 
 Image execution is not native Umbrel installation. Verify Umbrel readiness,
 proxy/token login, displayed settings, persistent model data and existing-engine
