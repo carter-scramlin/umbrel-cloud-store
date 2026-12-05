@@ -96,21 +96,34 @@ sandbox has no Docker daemon. No image pull/run or native Umbrel lifecycle check
 is claimed by this subtask. Parent-reported isolated runtime startup/auth/restart
 success is separate evidence and does not establish native preview installation.
 
-## Remaining release gates
+## Published image gate
 
-1. Verify the actual published, anonymously pullable image, provenance, digest
-   and architecture support for
-   `ghcr.io/carter-scramlin/ad5x-link-preview:0.1.0-dev.2`.
-2. Replace the entire required-image interpolation with that exact image plus
-   its actual `@sha256:` digest. The current `AD5X_LINK_PREVIEW_IMAGE` required
-   interpolation is an obvious local gate, not an App Setting or supported
-   deployment override. Never use an invented digest or tag-only reference.
-3. Keep `disabled: true` until the real image is verified. Publication and native
-   installation still require explicit parent approval and lifecycle checks.
-4. Verify native Umbrel proxy/token login, settings, data ownership/persistence,
-   existing-engine isolation and read-only live monitoring. Hardware gates stay
-   disabled regardless of packaging or software-slicing success.
+The parent verified successful run
+[47556714950](https://github.com/carter-scramlin/ad5x-link/actions/runs/47556714950)
+at source commit `12e9dadc8087fab8e5594e5942048a2ce15a838a`. It built and
+exercised the actual image before publication, including an authenticated STL
+import and exact metadata/original-byte/hash readback after restart and after
+container recreation against the same owned volume. Missing and wrong tokens
+were rejected at each stage; no printer or slicer was contacted by this gate.
 
-No additional GitHub permission scope was requested, and no original image
-package ownership changes were attempted. No commit, push, merge, installation,
-existing app restart or printer operation was performed by this subtask.
+Compose is now pinned to the commit-specific tag and independently read-back
+manifest digest `sha256:076e3adbae3477170a3d519c941bffd05da45344a96ead08001bcaddf496aec0`.
+Anonymous registry manifest/config reads verified that digest, source/revision
+labels, nonroot user and `linux/amd64` configuration. The manifest is enabled
+for the approved fresh preview installation. ARM support is not established.
+The old beta image/package access settings were not changed.
+
+Local full source tests: 311 passed, 2 opt-in skipped, 36 subtests. Web tests:
+160 passed, production build and four responsive widths passed. Production-only
+npm audit returned zero findings; developer dependencies retain one moderate
+and two critical affected package records requiring a controlled Vitest upgrade.
+No Node dependencies or test workers are copied into the final runtime stage.
+
+## Native qualification
+
+Image execution is not native Umbrel installation. Verify Umbrel readiness,
+proxy/token login, displayed settings, persistent model data and existing-engine
+connectivity after installation. Read-only live monitoring is optional and must
+use an operator-verified origin; it is not necessary for software slicing.
+Physical printer gates stay disabled regardless of installation or slicing
+success. No original app restart, data migration or printer operation is needed.

@@ -1,7 +1,7 @@
 manifestVersion: 2.0
 id: cartercloud-ad5x-link-preview
-# Isolated preview app; disabled until its actual published image is verified.
-disabled: true
+# Isolated development preview; never an in-place update of the bundled beta.
+disabled: false
 storage:
   dataRoot: data
 environment:
@@ -19,12 +19,14 @@ name: AD5X Link Preview
 version: "0.1.0-dev.2"
 tagline: Read-only AD5X monitoring and planar slicing
 description: >-
-  Isolated development preview, installed separately from AD5X Link beta.
-  Publication is blocked pending a verified image and native lifecycle checks.
-  No installation or device qualification is claimed.
+  Discover models from Printables and MakerWorld, keep immutable originals on
+  Umbrel, choose filament and slicing settings, and prepare real planar toolpaths
+  using your existing PancakeSlicer. This development preview is installed
+  separately from AD5X Link beta and does not migrate or replace its data.
+  MakerWorld downloads requiring a source login use an external-browser handoff.
 
 
-  After qualification, open through Umbrel login and paste the generated app
+  Open through Umbrel login and paste the generated app
   password from Umbrel's credentials dialog into the administrator token field.
   There is no application username. This private app-specific credential stays
   stable across restarts; do not share it with plugin or phone clients.
@@ -35,7 +37,7 @@ description: >-
   storage, planar STL slicing and G-code preview use the already installed
   PancakeSlicer service. No second engine or shared writable slicer volume is used.
   Physical upload, start, printer control and filament actions remain disabled.
-releaseNotes: "Unpublished development packaging for the separate ad5x-link repository. Image digest and native Umbrel lifecycle validation remain release gates."
+releaseNotes: "Separate redesigned development preview with real model discovery, in-app slicing settings and the existing Pancake engine. Commit-tagged/digest-pinned amd64 image passed authenticated model storage, restart and container-recreation checks. Physical printer operations remain disabled; this is not a hardware-qualified release."
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/ad5x-link
 dependencies: [cartercloud-pancakeslicer]

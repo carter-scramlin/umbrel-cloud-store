@@ -1,5 +1,5 @@
-# Development candidate for the separate ad5x-link repository, NOT the bundled beta.
-# Intentionally noninstallable until a verified public image digest replaces this gate.
+# Separate preview runtime: anonymously accessible, commit-tagged and digest-pinned.
+# Does not share storage or source with the original bundled beta.
 services:
   app_proxy:
     environment:
@@ -14,7 +14,7 @@ services:
       - ${APP_DATA_DIR}/data:/data
     command: [sh, -ec, "chown 10001:10001 /data && chmod 700 /data"]
   server:
-    image: ${AD5X_LINK_PREVIEW_IMAGE:?BLOCKED - verified ghcr.io/carter-scramlin/ad5x-link-preview:0.1.0-dev.2 digest required}
+    image: ghcr.io/carter-scramlin/ad5x-link-preview:0.1.0-dev.2-12e9dadc8087fab8e5594e5942048a2ce15a838a@sha256:076e3adbae3477170a3d519c941bffd05da45344a96ead08001bcaddf496aec0
     user: "10001:10001"
     init: true
     restart: on-failure
