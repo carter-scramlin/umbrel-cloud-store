@@ -1,0 +1,52 @@
+manifestVersion: 2.0
+id: cartercloud-ad5x-link-preview
+# Isolated preview app; disabled until its actual published image is verified.
+disabled: true
+storage:
+  dataRoot: data
+environment:
+  - name: AD5X_MODE
+    services: [server]
+    default: mock
+    options: [mock, live]
+    note: "Mock is a labeled simulator. Select live only with an operator-verified Moonraker origin below; monitoring is GET-only and physical upload/start/control remain disabled."
+  - name: AD5X_PRINTER_URL
+    services: [server]
+    default: ""
+    note: "Enter your verified Moonraker origin only when selecting live mode. No printer address is preconfigured. An empty origin in live mode fails startup."
+category: utilities
+name: AD5X Link Preview
+version: "0.1.0-dev.2"
+tagline: Read-only AD5X monitoring and planar slicing
+description: >-
+  Isolated development preview, installed separately from AD5X Link beta.
+  Publication is blocked pending a verified image and native lifecycle checks.
+  No installation or device qualification is claimed.
+
+
+  After qualification, open through Umbrel login and paste the generated app
+  password from Umbrel's credentials dialog into the administrator token field.
+  There is no application username. This private app-specific credential stays
+  stable across restarts; do not share it with plugin or phone clients.
+
+
+  The default printer is a labeled simulator. Configure a verified Moonraker
+  origin and live mode in App Settings for GET-only monitoring. Original-file
+  storage, planar STL slicing and G-code preview use the already installed
+  PancakeSlicer service. No second engine or shared writable slicer volume is used.
+  Physical upload, start, printer control and filament actions remain disabled.
+releaseNotes: "Unpublished development packaging for the separate ad5x-link repository. Image digest and native Umbrel lifecycle validation remain release gates."
+developer: Carter Cloud
+website: https://github.com/carter-scramlin/ad5x-link
+dependencies: [cartercloud-pancakeslicer]
+repo: https://github.com/carter-scramlin/ad5x-link
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+port: 8394
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/2466c8c/cartercloud-ad5x-link/icon.svg
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
