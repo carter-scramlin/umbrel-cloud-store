@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: PancakeSlicer
-version: "0.5.13"
+version: "0.5.13+ad5x.1"
 tagline: Slice 3D prints with curved non-planar layers
 description: >-
   PancakeSlicer is a self-hosted 3D printing slicer built on the OrcaSlicer
