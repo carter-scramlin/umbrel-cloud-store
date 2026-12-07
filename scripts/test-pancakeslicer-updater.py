@@ -2,7 +2,6 @@
 import importlib.util
 import json
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,48 +11,102 @@ spec = importlib.util.spec_from_file_location("updater", Path(__file__).with_nam
 updater = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(updater)
 DIGEST = "sha256:" + "a" * 64
+PATCHED_DIGEST = "sha256:" + "b" * 64
+PATCHED_IMAGE = "ghcr.io/carter-scramlin/pancakeslicer-ad5x"
 
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.app = Path(self.tmp.name) / "app"
-        shutil.copytree(updater.APP, self.app)
-        self.current = yaml.safe_load((self.app / "umbrel-app.yml").read_text())["version"]
-        self.next = "99.0.0"
+        self.app = Path(self.tmp.name)
+        self.manifest = self.app / "umbrel-app.yml"
+        self.compose = self.app / "docker-compose.yml"
+        self.current = "0.5.13"
+        self.next = "0.5.14"
+        self.seed(patched=True)
 
-    def apply(self, tag=None, **extra):
-        return updater.update({"tag_name": tag or "v" + self.next, **extra}, lambda tag: DIGEST, self.app)
+    def seed(self, patched):
+        version = self.current + ("+ad5x.1" if patched else "")
+        image = PATCHED_IMAGE if patched else updater.IMAGE
+        tag = self.current + ("-ad5x.1" if patched else "")
+        self.manifest.write_text(f'version: "{version}"\nreleaseNotes: "Old"\ndeveloper: PancakeSlicer\n')
+        self.compose.write_text(f"services:\n  server:\n    image: {image}:{tag}@{DIGEST}\n")
 
-    def test_new_release_updates_image_version_and_notes_together(self):
-        self.assertTrue(self.apply())
-        manifest = yaml.safe_load((self.app / "umbrel-app.yml").read_text())
-        compose = yaml.safe_load((self.app / "docker-compose.yml").read_text())
-        self.assertEqual(manifest["version"], self.next)
-        self.assertIn("/releases/tag/v" + self.next, manifest["releaseNotes"])
-        self.assertEqual(compose["services"]["server"]["image"], f"{updater.IMAGE}:{self.next}@{DIGEST}")
-        self.assertFalse(self.apply())
+    def snapshot(self):
+        return self.manifest.read_bytes(), self.compose.read_bytes()
+
+    def apply(self, tag=None, patched_image=PATCHED_IMAGE, **extra):
+        with patch.object(updater, "image_digest", return_value=DIGEST) as lookup:
+            with patch.object(updater, "build_ad5x_image", return_value=PATCHED_DIGEST) as builder:
+                changed = updater.update(
+                    {"tag_name": tag or "v" + self.next, **extra},
+                    lookup, self.app, patched_image, builder)
+                return changed, lookup, builder
+
+    def assert_package(self, version, image):
+        manifest = yaml.safe_load(self.manifest.read_text())
+        compose = yaml.safe_load(self.compose.read_text())
+        self.assertEqual(manifest["version"], version)
+        self.assertIn("/releases/tag/v" + version.partition("+")[0], manifest["releaseNotes"])
+        self.assertEqual(compose["services"]["server"]["image"], image)
+
+    def test_new_release_keeps_ad5x_and_pins_patched_digest(self):
+        changed, lookup, builder = self.apply()
+        self.assertTrue(changed)
+        lookup.assert_called_once_with(self.next)
+        builder.assert_called_once_with("v" + self.next, DIGEST, PATCHED_IMAGE)
+        self.assert_package(self.next + "+ad5x.1", f"{PATCHED_IMAGE}:{self.next}-ad5x.1@{PATCHED_DIGEST}")
+        self.assertFalse(self.apply()[0])
 
     def test_same_old_draft_and_prerelease_do_not_change_files(self):
-        before = {p.name: p.read_bytes() for p in self.app.iterdir() if p.is_file()}
-        for tag, extra in [("v" + self.current, {}), ("v0.0.1", {}), (None, {"draft": True}), (None, {"prerelease": True})]:
-            self.assertFalse(self.apply(tag, **extra))
-        self.assertEqual(before, {p.name: p.read_bytes() for p in self.app.iterdir() if p.is_file()})
+        before = self.snapshot()
+        for tag, extra in [("v" + self.current, {}), ("v0.0.1", {}),
+                           (None, {"draft": True}), (None, {"prerelease": True})]:
+            changed, lookup, builder = self.apply(tag, **extra)
+            self.assertFalse(changed)
+            lookup.assert_not_called()
+            builder.assert_not_called()
+        self.assertEqual(before, self.snapshot())
+
+    def test_plain_install_can_adopt_patch_without_new_upstream_version(self):
+        self.seed(patched=False)
+        self.assertTrue(self.apply("v" + self.current)[0])
+        self.assert_package(self.current + "+ad5x.1", f"{PATCHED_IMAGE}:{self.current}-ad5x.1@{PATCHED_DIGEST}")
+
+    def test_plain_install_can_track_upstream_without_patch(self):
+        self.seed(patched=False)
+        changed, _, builder = self.apply(patched_image=None)
+        self.assertTrue(changed)
+        builder.assert_not_called()
+        self.assert_package(self.next, f"{updater.IMAGE}:{self.next}@{DIGEST}")
+
+    def test_patched_install_must_not_fall_back_to_stock_image(self):
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "requires a patched image"):
+            self.apply(patched_image=None)
+        self.assertEqual(before, self.snapshot())
 
     def test_malformed_tag_rejected(self):
         with self.assertRaises(ValueError):
             self.apply("v1.0.0-rc1")
 
     def test_unavailable_image_leaves_both_files_unchanged(self):
-        before = (self.app / "umbrel-app.yml").read_bytes()
-        compose = (self.app / "docker-compose.yml").read_bytes()
-        def missing(tag):
-            raise ValueError("image not yet published")
-        with self.assertRaises(ValueError):
-            updater.update({"tag_name": "v" + self.next}, missing, self.app)
-        self.assertEqual(before, (self.app / "umbrel-app.yml").read_bytes())
-        self.assertEqual(compose, (self.app / "docker-compose.yml").read_bytes())
+        before = self.snapshot()
+        with patch.object(updater, "build_ad5x_image") as builder:
+            def missing(tag):
+                raise ValueError("image not yet published")
+            with self.assertRaisesRegex(ValueError, "not yet published"):
+                updater.update({"tag_name": "v" + self.next}, missing, self.app, PATCHED_IMAGE, builder)
+            builder.assert_not_called()
+        self.assertEqual(before, self.snapshot())
+
+    def test_failed_patch_build_leaves_installed_package_unchanged(self):
+        before = self.snapshot()
+        with patch.object(updater, "build_ad5x_image", side_effect=RuntimeError("patch no longer applies")) as builder:
+            with self.assertRaisesRegex(RuntimeError, "patch no longer applies"):
+                updater.update({"tag_name": "v" + self.next}, lambda _: DIGEST, self.app, PATCHED_IMAGE, builder)
+        self.assertEqual(before, self.snapshot())
 
     def test_multiarchitecture_required(self):
         for arches, good in [(["amd64"], False), (["amd64", "arm64"], True)]:
