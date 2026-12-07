@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Prepare test tools
@@ -34,12 +35,23 @@ jobs:
           echo "$RUNNER_TEMP/pancake-venv/bin" >> "$GITHUB_PATH"
       - name: Test release selection
         run: python3 scripts/test-pancakeslicer-updater.py
-      - name: Check stable upstream release and multi-platform image
+      - name: Prepare AD5X image builder
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker buildx create --driver docker-container --use
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+      - name: Build from the stable upstream release
         id: update
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
+          PANCAKESLICER_AD5X_IMAGE: ghcr.io/carter-scramlin/pancakeslicer-ad5x
         run: python3 scripts/update-pancakeslicer.py
+      - name: Clear registry credentials for public-pull verification
+        if: steps.update.outputs.changed == 'true'
+        run: docker logout ghcr.io
       - name: Verify packaged runtime and persistence
         if: steps.update.outputs.changed == 'true' || github.event_name == 'push' || github.event_name == 'pull_request'
         run: python3 scripts/test-pancakeslicer-runtime.py
@@ -50,5 +62,5 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add cartercloud-pancakeslicer/umbrel-app.yml cartercloud-pancakeslicer/docker-compose.yml
-          git commit -m 'Update PancakeSlicer to latest stable release'
+          git commit -m 'Update CarterCloud PancakeSlicer AD5X image'
           git push origin HEAD:main
