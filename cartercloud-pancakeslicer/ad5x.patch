@@ -1,0 +1,375 @@
+diff --git a/server/failure.go b/server/failure.go
+index e4986a5a..da4d4ad2 100644
+--- a/server/failure.go
++++ b/server/failure.go
+@@ -50,6 +50,8 @@ func fail(w http.ResponseWriter, status int, code string, args ...any) {
+ }
+ 
+ var failureTexts = map[string]failureText{
++	"flashforge_lan_credentials":           {Text: "Flashforge print options require the printer serial number and check code."},
++	"flashforge_ifs_slot":                  {Text: "IFS slots must be numbered 1 through 4."},
+ 	"scope_required":                       {Text: "That needs a token with the %s scope."},
+ 	"outside_build_plate":                  {Text: "%s sticks out past the edge of the plate (%s).", Step: "Move it fully onto the print bed, then slice again."},
+ 	"tray_not_sent":                        {Text: "The tray change wasn't sent: %s", Step: "Check the printer and its Connection settings, then retry."},
+diff --git a/server/printers.go b/server/printers.go
+index 78846e83..5ae7aac5 100644
+--- a/server/printers.go
++++ b/server/printers.go
+@@ -595,14 +595,16 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	var body struct {
+-		Printer       string   `json:"printer"`
+-		Start         *bool    `json:"start"`
+-		Filename      string   `json:"filename"`
+-		BedLeveling   *bool    `json:"bed_leveling"`
+-		FlowCali      bool     `json:"flow_cali"`
+-		Timelapse     bool     `json:"timelapse"`
+-		VibrationCali *bool    `json:"vibration_cali"`
+-		Override      []string `json:"override"`
++		Printer       string      `json:"printer"`
++		Start         *bool       `json:"start"`
++		Filename      string      `json:"filename"`
++		BedLeveling   *bool       `json:"bed_leveling"`
++		FlowCali      bool        `json:"flow_cali"`
++		Timelapse     bool        `json:"timelapse"`
++		VibrationCali *bool       `json:"vibration_cali"`
++		Override      []string    `json:"override"`
++		FlashforgeIFS *bool       `json:"flashforge_ifs"`
++		IFSSlots      map[int]int `json:"ifs_slots"`
+ 	}
+ 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+ 	if err != nil {
+@@ -623,6 +625,19 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	start := body.Start == nil || *body.Start
++	if body.FlashforgeIFS != nil || len(body.IFSSlots) > 0 || p.Kind == "flashforge" && body.BedLeveling != nil {
++		secret, err := p.secret()
++		if p.Kind != "flashforge" || err != nil || !flashforgeAPI(p, secret) {
++			fail(w, 400, "flashforge_lan_credentials")
++			return
++		}
++		for tool, slot := range body.IFSSlots {
++			if tool < 0 || slot < 0 || slot > 4 {
++				fail(w, 400, "flashforge_ifs_slot")
++				return
++			}
++		}
++	}
+ 	filename := j.DownloadName()
+ 	if body.Filename != "" {
+ 		if strings.ContainsAny(body.Filename, "/\\") || len(body.Filename) > 240 || strings.IndexFunc(body.Filename, unicode.IsControl) >= 0 || !strings.HasSuffix(strings.ToLower(body.Filename), "."+j.Request.Output) || strings.HasPrefix(body.Filename, ".") {
+@@ -744,6 +759,9 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
+ 	m.hub.changed()
+ 	audit(map[string]any{"event": "send_accepted", "job_id": j.ID, "printer": p.Printer, "kind": p.Kind, "client": client, "start_print": start, "bytes": st.Size()})
+ 	options := bambuOptions{bedLeveling: body.BedLeveling == nil && p.Kind != "elegoolink" || body.BedLeveling != nil && *body.BedLeveling, flowCali: body.FlowCali, timelapse: body.Timelapse, vibrationCali: body.VibrationCali == nil || *body.VibrationCali, amsMapping: amsMapping, amsMapping2: amsMapping2}
++	options.flashforgeLeveling = body.BedLeveling != nil && *body.BedLeveling
++	options.flashforgeIFS = body.FlashforgeIFS
++	options.ifsSlots = body.IFSSlots
+ 	for _, t := range amsMapping {
+ 		options.useAMS = options.useAMS || t >= 0
+ 	}
+@@ -784,6 +802,9 @@ func (u *upload) placed() string {
+ }
+ 
+ type bambuOptions struct {
++	flashforgeLeveling                                      bool
++	flashforgeIFS                                           *bool
++	ifsSlots                                                map[int]int
+ 	bedLeveling, flowCali, timelapse, vibrationCali, useAMS bool
+ 	amsMapping                                              []int
+ 	amsMapping2                                             []bambuTrayAddress
+diff --git a/server/printhost_flashforge.go b/server/printhost_flashforge.go
+index 5c466edd..40307746 100644
+--- a/server/printhost_flashforge.go
++++ b/server/printhost_flashforge.go
+@@ -3,6 +3,7 @@ package main
+ import (
+ 	"bufio"
+ 	"context"
++	"encoding/base64"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+@@ -11,6 +12,7 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 	"regexp"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -138,24 +140,176 @@ func flashforgeClient(ctx context.Context, p *PrinterConfig) (*http.Client, stri
+ }
+ 
+ func flashforgeReply(resp *http.Response) error {
++	_, err := flashforgeBody(resp)
++	return err
++}
++
++func flashforgeBody(resp *http.Response) ([]byte, error) {
+ 	var reply struct {
+ 		Code    int    `json:"code"`
+ 		Message string `json:"message"`
+ 	}
+ 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+ 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+-		return fmt.Errorf("The printer returned HTTP %d", resp.StatusCode)
++		return nil, fmt.Errorf("The printer returned HTTP %d", resp.StatusCode)
+ 	}
+ 	if json.Unmarshal(raw, &reply) != nil {
+-		return errors.New("The printer returned an unexpected response format.")
++		return nil, errors.New("The printer returned an unexpected response format.")
+ 	}
+ 	if reply.Code != 0 {
+ 		if strings.Contains(strings.ToLower(reply.Message), "access code") {
+-			return &connError{"access_code", "Oops! The printer rejected that check code — check your serial number and check code in Connection settings."}
++			return nil, &connError{"access_code", "Oops! The printer rejected that check code — check your serial number and check code in Connection settings."}
+ 		}
+-		return fmt.Errorf("Oops, the printer turned down that request: %s", cmpOr(reply.Message, fmt.Sprintf("code %d", reply.Code)))
++		return nil, fmt.Errorf("Oops, the printer turned down that request: %s", cmpOr(reply.Message, fmt.Sprintf("code %d", reply.Code)))
++	}
++	return raw, nil
++}
++
++type flashforgeSlot struct {
++	id              int
++	loaded          bool
++	material, color string
++}
++
++func flashforgeKey(m map[string]any, key string) any {
++	if v, ok := m[key]; ok {
++		return v
+ 	}
+-	return nil
++	return m[strings.ToUpper(key[:1])+key[1:]]
++}
++
++func flashforgeInt(v any) (int, bool) {
++	switch v := v.(type) {
++	case float64:
++		return int(v), true
++	case bool:
++		return map[bool]int{true: 1}[v], true
++	case string:
++		n, err := strconv.Atoi(strings.TrimSpace(v))
++		return n, err == nil
++	}
++	return 0, false
++}
++
++func flashforgeSlots(raw []byte) []flashforgeSlot {
++	var reply struct {
++		Detail map[string]any `json:"detail"`
++	}
++	if json.Unmarshal(raw, &reply) != nil || reply.Detail == nil {
++		return nil
++	}
++	station, _ := flashforgeKey(reply.Detail, "matlStationInfo").(map[string]any)
++	infos, _ := flashforgeKey(station, "slotInfos").([]any)
++	var slots []flashforgeSlot
++	for i, v := range infos {
++		entry, ok := v.(map[string]any)
++		if !ok {
++			continue
++		}
++		slot := flashforgeSlot{id: i + 1}
++		if id, ok := flashforgeInt(flashforgeKey(entry, "slotId")); ok {
++			slot.id = id
++		}
++		loaded, _ := flashforgeInt(flashforgeKey(entry, "hasFilament"))
++		slot.loaded = loaded != 0
++		slot.material, _ = flashforgeKey(entry, "materialName").(string)
++		slot.color, _ = flashforgeKey(entry, "materialColor").(string)
++		slots = append(slots, slot)
++	}
++	return slots
++}
++
++type gcodeFilament struct {
++	tool            int
++	material, color string
++}
++
++func gcodeFilaments(r io.Reader) ([]gcodeFilament, error) {
++	var colors, types, used []string
++	sc := bufio.NewScanner(r)
++	sc.Buffer(make([]byte, 64<<10), 4<<20)
++	for sc.Scan() {
++		line := sc.Text()
++		if !strings.HasPrefix(line, "; filament") {
++			continue
++		}
++		key, value, ok := strings.Cut(strings.TrimPrefix(line, "; "), " = ")
++		if !ok {
++			continue
++		}
++		switch {
++		case key == "filament_colour" && colors == nil:
++			colors = strings.Split(value, ";")
++		case key == "filament_type" && types == nil:
++			types = strings.Split(value, ";")
++		case key == "filament used [mm]" && used == nil:
++			used = strings.Split(value, ",")
++		}
++	}
++	if err := sc.Err(); err != nil {
++		return nil, err
++	}
++	var out []gcodeFilament
++	for i, color := range colors {
++		if i < len(used) {
++			if mm, err := strconv.ParseFloat(strings.TrimSpace(used[i]), 64); err == nil && mm <= 0 {
++				continue
++			}
++		}
++		f := gcodeFilament{tool: i, color: strings.TrimSpace(color)}
++		if i < len(types) {
++			f.material = strings.TrimSpace(types[i])
++		}
++		out = append(out, f)
++	}
++	return out, nil
++}
++
++func flashforgeRGB(hex string) (int, int, int) {
++	hex = strings.TrimPrefix(strings.TrimSpace(hex), "#")
++	if len(hex) < 6 {
++		return 0, 0, 0
++	}
++	v, err := strconv.ParseUint(hex[:6], 16, 32)
++	if err != nil {
++		return 0, 0, 0
++	}
++	return int(v >> 16 & 0xff), int(v >> 8 & 0xff), int(v & 0xff)
++}
++
++type flashforgeMapping struct {
++	ToolID            int    `json:"toolId"`
++	SlotID            int    `json:"slotId"`
++	MaterialName      string `json:"materialName"`
++	ToolMaterialColor string `json:"toolMaterialColor"`
++	SlotMaterialColor string `json:"slotMaterialColor"`
++}
++
++func flashforgeMappings(slots []flashforgeSlot, filaments []gcodeFilament, overrides map[int]int) ([]flashforgeMapping, error) {
++	var out []flashforgeMapping
++	for _, f := range filaments {
++		r, g, b := flashforgeRGB(f.color)
++		var best *flashforgeSlot
++		bestDistance := 0
++		for i := range slots {
++			s := &slots[i]
++			if !s.loaded || s.id < 1 || s.id > 4 || overrides[f.tool] != 0 && s.id != overrides[f.tool] || !strings.EqualFold(strings.TrimSpace(s.material), f.material) {
++				continue
++			}
++			sr, sg, sb := flashforgeRGB(s.color)
++			if d := (r-sr)*(r-sr) + (g-sg)*(g-sg) + (b-sb)*(b-sb); best == nil || d < bestDistance {
++				best, bestDistance = s, d
++			}
++		}
++		if best == nil && overrides[f.tool] != 0 {
++			return nil, fmt.Errorf("IFS slot %d must contain %s for filament %d.", overrides[f.tool], f.material, f.tool+1)
++		}
++		if best == nil {
++			return nil, fmt.Errorf("None of the printer's IFS slots has %s loaded for filament %d. Load it in the IFS, then send again.", cmpOr(f.material, "filament"), f.tool+1)
++		}
++		out = append(out, flashforgeMapping{ToolID: f.tool, SlotID: best.id, MaterialName: best.material, ToolMaterialColor: f.color, SlotMaterialColor: best.color})
++	}
++	return out, nil
+ }
+ 
+ func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, error) {
+@@ -173,17 +327,40 @@ func sendFlashforgeAPI(ctx context.Context, u *upload, name string) (string, err
+ 	if err != nil {
+ 		return "", netError(err, "the printer")
+ 	}
+-	err = flashforgeReply(resp)
++	raw, err := flashforgeBody(resp)
+ 	resp.Body.Close()
+ 	if err != nil {
+ 		return "", err
+ 	}
++	station, tools, mappings := "false", "0", []byte("[]")
++	slots := flashforgeSlots(raw)
++	useIFS := slices.ContainsFunc(slots, func(s flashforgeSlot) bool { return s.loaded })
++	if u.options.flashforgeIFS != nil {
++		useIFS = *u.options.flashforgeIFS
++	}
++	if u.start && useIFS {
++		filaments, err := gcodeFilaments(io.NewSectionReader(u.file, 0, u.size))
++		if err != nil {
++			return "", fmt.Errorf("Could not read the sliced filament metadata: %w", err)
++		}
++		if len(filaments) == 0 {
++			return "", errors.New("No filament metadata was found in the sliced file. Slice the plate again before printing with IFS.")
++		}
++		mapped, err := flashforgeMappings(slots, filaments, u.options.ifsSlots)
++		if err != nil {
++			return "", err
++		}
++		if len(mapped) > 0 {
++			station, tools = "true", strconv.Itoa(len(mapped))
++			mappings, _ = json.Marshal(mapped)
++		}
++	}
+ 	req, err = multipartUpload(ctx, base+"/uploadGcode", "gcodeFile", name, u.size, progressReader{io.LimitReader(u.file, u.size), u.progress}, nil)
+ 	if err != nil {
+ 		return "", err
+ 	}
+ 	for k, v := range map[string]string{"serialNumber": u.printer.Serial, "checkCode": u.secret, "fileSize": strconv.FormatInt(u.size, 10), "printNow": strconv.FormatBool(u.start),
+-		"levelingBeforePrint": "false", "flowCalibration": "false", "firstLayerInspection": "false", "timeLapseVideo": "false", "useMatlStation": "false", "gcodeToolCnt": "0", "materialMappings": "W10="} {
++		"levelingBeforePrint": strconv.FormatBool(u.start && u.options.flashforgeLeveling), "flowCalibration": "false", "firstLayerInspection": "false", "timeLapseVideo": "false", "useMatlStation": station, "gcodeToolCnt": tools, "materialMappings": base64.StdEncoding.EncodeToString(mappings)} {
+ 		req.Header.Set(k, v)
+ 	}
+ 	if u.start {
+diff --git a/web/src/components/SendDialog.tsx b/web/src/components/SendDialog.tsx
+index 3b59e33c..90c6c544 100644
+--- a/web/src/components/SendDialog.tsx
++++ b/web/src/components/SendDialog.tsx
+@@ -92,8 +92,13 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer:
+   const fits = connectionOutput(kind) === output;
+   const machineConfig = useStore((s) => effectiveConfig(s, 'machine'));
+   const record = useStore((s) => setupOf(s, printer));
+-  const capabilities = printerCapabilities(useStore((s) => printerModel(s, printer)) || connection.model || '');
++  const model = useStore((s) => printerModel(s, printer)) || connection.model || '';
++  const capabilities = printerCapabilities(model);
+   const elegoo = kind === 'elegoolink';
++  const flashforge = kind === 'flashforge' && !!connection.serial && connection.has_secret;
++  const ad5x = flashforge && /ad5x|adventurer\s*5x/i.test([model, connection.model, connection.serial].join(' '));
++  const [useIFS, setUseIFS] = useState(true);
++  const [ifsSlots, setIFSSlots] = useState<Record<number, number>>({});
+   const [leveling, setLeveling] = useState(kind !== 'elegoolink');
+   const [flowCali, setFlowCali] = useState(false);
+   const [vibration, setVibration] = useState(true);
+@@ -164,7 +169,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer:
+     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
+     if (start && mismatched.length && !await confirmDialog('Print from these trays?', mismatched.map((row) =>
+       `Filament ${row.filament} (${where(row)}): the printer reports ${row.reported!.type} there; this print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
+-    const options = elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
++    const options = flashforge ? { bed_leveling: leveling, ...(ad5x ? { flashforge_ifs: useIFS, ifs_slots: useIFS ? ifsSlots : {} } : {}) } : elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
+       ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
+     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
+   };
+@@ -234,6 +239,19 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer:
+         <label className="modal-check"><Check checked={vibration} disabled={busy} onCheckedChange={setVibration} />Vibration calibration</label>
+         {capabilities.timelapse && <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>}
+       </div>}
++      {flashforge && fits && <div className="send-options" role="group" aria-label="Flashforge print options">
++        <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
++        {ad5x && <label className="modal-check"><Check checked={useIFS} disabled={busy} onCheckedChange={setUseIFS} />Use IFS</label>}
++      </div>}
++      {ad5x && useIFS && fits && <section className="send-section" aria-label="IFS slots">
++        <div className="send-section-head"><h3>IFS slots</h3></div>
++        <ul className="send-filaments">{listed.map(({ f, i }) => <li key={i}>
++          <SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span>
++          <Dropdown className="combo" aria-label={`IFS slot for filament ${i + 1}`} disabled={busy} value={String(ifsSlots[i] ?? 0)}
++            onValueChange={(value) => setIFSSlots((slots) => ({ ...slots, [i]: Number(value) }))}
++            options={[{ value: '0', label: 'Auto match' }, ...[1, 2, 3, 4].map((slot) => ({ value: String(slot), label: `Slot ${slot}` }))]} />
++        </li>)}</ul>
++      </section>}
+       {elegoo && fits && <div className="send-options" role="group" aria-label="Print options">
+         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
+         <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>
