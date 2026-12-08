@@ -25,6 +25,11 @@ releaseNotes: "PancakeSlicer 0.5.13. Release details: https://github.com/ZimengX
 developer: Zimeng Xiong
 website: https://pancake.cooking
 dependencies: []
+environment:
+  - name: ORCA_WEB_ALLOWED_HOSTS
+    services: [server]
+    default: "umbrel,umbrel.local"
+    note: Keep the defaults and append exact, comma-separated LAN or Tailscale DNS names if needed. IP addresses already work. Do not use wildcards.
 repo: https://github.com/ZimengXiong/PancakeSlicer
 support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
 port: 8389

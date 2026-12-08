@@ -11,6 +11,14 @@ does not work across Docker's bridge network. No printer is configured by this
 package. Two simultaneous slicing jobs and an 8 GiB container memory ceiling
 match upstream defaults; the ceiling does not reserve 8 GiB of RAM.
 
+## Opening the app by hostname
+
+The default Umbrel names (`umbrel`, `umbrel.local`) and IP addresses,
+including Tailscale IPs, are accepted. If you use a custom Umbrel name or a
+Tailscale DNS name, add its exact hostname to the app’s environment settings
+under `ORCA_WEB_ALLOWED_HOSTS`, keeping the existing comma-separated entries.
+Do not use a wildcard. Keep Umbrel’s login protection enabled.
+
 ## Updates
 
 The repository's **PancakeSlicer updates** GitHub Actions workflow checks the
@@ -34,8 +42,8 @@ If branch protection is enabled later, adjust the publication step accordingly.
 
 Packaging checks include the official Umbrel linter with image verification,
 plus updater regression tests. The runtime test checks the qualified engine,
-web UI, printer profile assets, saving preferences, and their survival after
-container recreation. Both image architectures are checked; runtime testing
+web UI, accepted Umbrel and Tailscale host headers, rejection of unlisted host
+names on 0.5.14+, printer profile assets, and preferences after container recreation. Both image architectures are checked; runtime testing
 uses amd64. Live Umbrel installation, app proxy/HTTPS, update UI, ARM runtime,
 printer connections, and physical printing require verification on the device.
 

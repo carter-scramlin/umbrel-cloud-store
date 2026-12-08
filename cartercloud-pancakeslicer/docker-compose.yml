@@ -22,6 +22,7 @@ services:
     environment:
       ORCA_WEB_MAX_JOBS: "2"
       ORCA_WEB_PRINTER_NETWORK: lan
+      ORCA_WEB_ALLOWED_HOSTS: "umbrel,umbrel.local"
       PANCAKE_STAGE_CACHE_MAX_MB: "1024"
     volumes:
       - ${APP_DATA_DIR}/data:/data
