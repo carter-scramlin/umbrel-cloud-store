@@ -56,3 +56,42 @@ authenticated access.
 Upstream: [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer),
 [official deployment](https://github.com/ZimengXiong/PancakeSlicer/tree/main/deploy).
 Unofficial community packaging. Application software retains its upstream license.
+
+## MCP for Hermes Agent on Umbrel
+
+In PancakeSlicer's Umbrel environment settings, set `PANCAKE_MCP_TOKEN` to a
+random token (for example, generate one with `openssl rand -hex 32`). The
+app must restart to pick up the setting. Add this entry to the Hermes
+configuration for the agent that should control the printer.
+
+```yaml
+mcp_servers:
+  pancakeslicer:
+    url: "http://cartercloud-pancakeslicer-mcp:6868/mcp"
+    headers:
+      Authorization: "Bearer REPLACE_WITH_YOUR_TOKEN"
+    timeout: 90
+```
+
+Hermes and PancakeSlicer need a shared Docker network. The hostname above is
+PancakeSlicer's network alias in the CarterCloud package. Keep the URL internal.
+The token is separate from your Umbrel login and FlashForge check code.
+
+Add your AD5X in PancakeSlicer's web UI as a FlashForge LAN printer with the
+serial number and LAN check code. Use `list_printers` and `profile_search` to
+find the exact AD5X profile and saved printer name, then `slice_model` and
+`get_job`. For larger models, POST the raw file to `/mcp/models` using the
+same bearer header and `Content-Type: application/octet-stream`, then pass the
+returned SHA-256 and the original filename to `slice_model`. For small models
+you can pass Base64 directly.
+
+`send_job` requires confirmation and defaults to upload only. Set
+`start: true` to print. Bed leveling defaults on when starting a print. You
+can let IFS match automatically or map zero-based slicer tools to physical
+slots 1–4, for example `ifs_slots: {"0": 2}`. Poll `get_transfer` to see
+whether the printer accepted the upload.
+
+CarterCloud adds MCP during the existing AD5X packaging build. Releases are
+published only after the MCP smoke check passes. If an upstream update changes
+the integration points, the existing store image stays available while the build
+is repaired.

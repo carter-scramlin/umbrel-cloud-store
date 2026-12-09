@@ -20,6 +20,7 @@ services:
       permissions:
         condition: service_completed_successfully
     environment:
+      PANCAKE_MCP_TOKEN: "${PANCAKE_MCP_TOKEN:-}"
       ORCA_WEB_MAX_JOBS: "2"
       ORCA_WEB_PRINTER_NETWORK: lan
       ORCA_WEB_ALLOWED_HOSTS: "umbrel,umbrel.local"
@@ -31,3 +32,7 @@ services:
     cap_drop:
       - ALL
     mem_limit: 8g
+    networks:
+      default:
+        aliases:
+          - cartercloud-pancakeslicer-mcp

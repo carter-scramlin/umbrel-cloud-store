@@ -26,6 +26,10 @@ developer: Zimeng Xiong
 website: https://pancake.cooking
 dependencies: []
 environment:
+  - name: PANCAKE_MCP_TOKEN
+    services: [server]
+    default: ""
+    note: Optional. Set a random token of at least 32 characters to enable AD5X MCP on Umbrel’s Docker network.
   - name: ORCA_WEB_ALLOWED_HOSTS
     services: [server]
     default: "umbrel,umbrel.local"

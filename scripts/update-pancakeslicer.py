@@ -14,6 +14,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "cartercloud-pancakeslicer"
 IMAGE = "ghcr.io/zimengxiong/pancakeslicer"
+AD5X_REVISION = 2
 
 
 def request(url, headers=None):
@@ -45,6 +46,18 @@ def image_digest(tag):
     return registry_digest(IMAGE.removeprefix("ghcr.io/"), tag)
 
 
+def install_mcp(source):
+    server = source / "server"
+    router = server / "http.go"
+    original = "return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))"
+    hooked = "return underBasePath(c.BasePath, s.carterMCP(gzipJSON(s.middleware(revalidate(mux)))))"
+    code = router.read_text()
+    if code.count(original) != 1:
+        raise RuntimeError("PancakeSlicer HTTP routing changed. Review the CarterCloud MCP hook.")
+    router.write_text(code.replace(original, hooked))
+    shutil.copyfile(APP / "mcp.go", server / "cartercloud_mcp.go")
+
+
 def build_ad5x_image(tag, upstream_digest, image):
     target = tag.removeprefix("v")
     with tempfile.TemporaryDirectory(prefix="pancakeslicer-build-") as tmp:
@@ -55,12 +68,13 @@ def build_ad5x_image(tag, upstream_digest, image):
         patch = APP / "ad5x.patch"
         subprocess.run(["git", "-C", source, "apply", "--check", patch], check=True)
         subprocess.run(["git", "-C", source, "apply", patch], check=True)
+        install_mcp(source)
         shutil.rmtree(source / ".git")
         metadata = context / "metadata.json"
         subprocess.run(["docker", "buildx", "build", "--platform", "linux/amd64,linux/arm64",
-                        "--push", "--tag", f"{image}:{target}-ad5x.1", "--file", APP / "Dockerfile.ad5x",
+                        "--push", "--tag", f"{image}:{target}-ad5x.{AD5X_REVISION}", "--file", APP / "Dockerfile.ad5x",
                         "--build-arg", f"UPSTREAM_IMAGE={IMAGE}:{target}@{upstream_digest}",
-                        "--build-arg", f"RELEASE={target}+ad5x.1",
+                        "--build-arg", f"RELEASE={target}+ad5x.{AD5X_REVISION}",
                         "--metadata-file", metadata, context], check=True)
         digest = json.loads(metadata.read_text())["containerimage.digest"]
         try:
@@ -82,8 +96,10 @@ def update(release, digest_lookup=image_digest, app=APP, patched_image=None, pat
     manifest_path = app / "umbrel-app.yml"
     manifest = manifest_path.read_text()
     current = re.search(r'^version: "([^"]+)"$', manifest, re.M).group(1)
-    current_base = current.partition("+")[0]
-    if new < version(current_base) or new == version(current_base) and (not patched_image or "+ad5x." in current):
+    current_base, _, current_overlay = current.partition("+ad5x.")
+    if new < version(current_base):
+        return False
+    if new == version(current_base) and (not patched_image or int(current_overlay or "0") >= AD5X_REVISION):
         return False
     if not patched_image and "+ad5x." in current:
         raise ValueError("The AD5X package requires a patched image.")
@@ -101,8 +117,8 @@ def update(release, digest_lookup=image_digest, app=APP, patched_image=None, pat
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             raise ValueError("Invalid AD5X image digest")
         published_image = patched_image
-        image_tag += "-ad5x.1"
-        published_version += "+ad5x.1"
+        image_tag += f"-ad5x.{AD5X_REVISION}"
+        published_version += f"+ad5x.{AD5X_REVISION}"
     compose_path = app / "docker-compose.yml"
     compose, count = re.subn(r'(?:' + re.escape(IMAGE) + r'|ghcr\.io/[a-z0-9-]+/pancakeslicer-ad5x):[^\s]+', f"{published_image}:{image_tag}@{digest}", compose_path.read_text())
     if count != 1:
@@ -110,6 +126,8 @@ def update(release, digest_lookup=image_digest, app=APP, patched_image=None, pat
     manifest = re.sub(r'^version: "[^"]+"$', f'version: "{published_version}"', manifest, flags=re.M)
     # A bounded, YAML-escaped summary keeps upstream text out of executable workflow code.
     notes = f"PancakeSlicer {target}. Release details: https://github.com/ZimengXiong/PancakeSlicer/releases/tag/{tag}"
+    if patched_image:
+        notes += " CarterCloud adds a local MCP endpoint for AD5X slicing and printing."
     manifest, count = re.subn(r'^releaseNotes:.*?(?=^developer:)', "releaseNotes: " + json.dumps(notes) + "\n", manifest, flags=re.M | re.S)
     if count != 1:
         raise ValueError("Expected one releaseNotes section")
@@ -129,4 +147,4 @@ if __name__ == "__main__":
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"changed={str(changed).lower()}\n")
     if not changed:
-        print("No newer stable release.")
+        print("No upstream or CarterCloud package update.")

@@ -26,10 +26,10 @@ class ReleaseTests(unittest.TestCase):
         self.next = "0.5.14"
         self.seed(patched=True)
 
-    def seed(self, patched):
-        version = self.current + ("+ad5x.1" if patched else "")
+    def seed(self, patched, revision=updater.AD5X_REVISION):
+        version = self.current + (f"+ad5x.{revision}" if patched else "")
         image = PATCHED_IMAGE if patched else updater.IMAGE
-        tag = self.current + ("-ad5x.1" if patched else "")
+        tag = self.current + (f"-ad5x.{revision}" if patched else "")
         self.manifest.write_text(f'version: "{version}"\nreleaseNotes: "Old"\ndeveloper: PancakeSlicer\n')
         self.compose.write_text(f"services:\n  server:\n    image: {image}:{tag}@{DIGEST}\n")
 
@@ -56,7 +56,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(changed)
         lookup.assert_called_once_with(self.next)
         builder.assert_called_once_with("v" + self.next, DIGEST, PATCHED_IMAGE)
-        self.assert_package(self.next + "+ad5x.1", f"{PATCHED_IMAGE}:{self.next}-ad5x.1@{PATCHED_DIGEST}")
+        self.assert_package(f"{self.next}+ad5x.{updater.AD5X_REVISION}", f"{PATCHED_IMAGE}:{self.next}-ad5x.{updater.AD5X_REVISION}@{PATCHED_DIGEST}")
         self.assertFalse(self.apply()[0])
 
     def test_same_old_draft_and_prerelease_do_not_change_files(self):
@@ -72,7 +72,15 @@ class ReleaseTests(unittest.TestCase):
     def test_plain_install_can_adopt_patch_without_new_upstream_version(self):
         self.seed(patched=False)
         self.assertTrue(self.apply("v" + self.current)[0])
-        self.assert_package(self.current + "+ad5x.1", f"{PATCHED_IMAGE}:{self.current}-ad5x.1@{PATCHED_DIGEST}")
+        self.assert_package(f"{self.current}+ad5x.{updater.AD5X_REVISION}", f"{PATCHED_IMAGE}:{self.current}-ad5x.{updater.AD5X_REVISION}@{PATCHED_DIGEST}")
+
+    def test_rebuild_same_upstream_release_for_new_overlay(self):
+        self.seed(patched=True, revision=1)
+        changed, _, builder = self.apply("v" + self.current)
+        self.assertTrue(changed)
+        builder.assert_called_once()
+        self.assert_package(f"{self.current}+ad5x.{updater.AD5X_REVISION}",
+                            f"{PATCHED_IMAGE}:{self.current}-ad5x.{updater.AD5X_REVISION}@{PATCHED_DIGEST}")
 
     def test_plain_install_can_track_upstream_without_patch(self):
         self.seed(patched=False)
