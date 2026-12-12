@@ -9,4 +9,4 @@ Install or update from Carter Cloud on Umbrel. Keep PancakeSlicer installed. Ope
 
 Keep both ports private. The dashboard uses Umbrel app proxy authentication on 8395. The mobile service on 8396 accepts LAN and Tailscale IPv4 clients and uses its own TLS certificate. No port forwarding or public tunnel. The application password protects persistent settings, including the printer override. The TLS key and encrypted configuration stay in the same restricted app data directory across updates. Back up this data privately and keep the Umbrel installation identity. Replacing its identity or deleting the app data requires pairing again. Unsent job reviews expire after one hour or a bridge restart.
 
-For development run npm ci --ignore-scripts and npm test in app. Unit tests exercise validation and negative cases locally. They do not establish hardware compatibility.
+For development run npm ci --ignore-scripts and npm test in hooks/runtime. The runtime is packaged under hooks so umbrelOS copies it on updates as well as fresh installs. Unit tests exercise validation and negative cases locally. They do not establish hardware compatibility.
