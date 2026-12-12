@@ -55,3 +55,28 @@ test("Only supported process choices reach Pancake; output must confirm exact va
   assert.equal(copies(sample(), 3).readUInt32LE(80), 36);
   assert.throws(() => copies(sample(), 20));
 });
+
+test("two viewers share an MJPEG stream with split frame markers", async () => {
+  const { Camera } = await import("./camera.js");
+  let opens = 0;
+  const camera = new Camera("device", async (url, { signal }) => {
+    opens++;
+    return {
+      ok: true,
+      body: (async function* () {
+        yield Buffer.from([45, 255]);
+        yield Buffer.from([216, 1, 2, 3, 255]);
+        yield Buffer.from([217]);
+        await new Promise((resolve) =>
+          signal.addEventListener("abort", resolve),
+        );
+      })(),
+    };
+  });
+  const [a, b] = await Promise.all([camera.frame(), camera.frame()]);
+  assert.equal(a.toString("hex"), "ffd8010203ffd9");
+  assert.deepEqual(a, b);
+  assert.equal(opens, 1);
+  camera.stream.abort();
+  clearTimeout(camera.idle);
+});

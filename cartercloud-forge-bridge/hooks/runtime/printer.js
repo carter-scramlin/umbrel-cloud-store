@@ -1,3 +1,4 @@
+import { Camera } from "./camera.js";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -168,28 +169,7 @@ export class Printer {
     }
   }
   async camera() {
-    if (this.frameTask) return this.frameTask;
-    this.frameTask = this.frame().finally(() => {
-      this.frameTask = null;
-    });
-    return this.frameTask;
-  }
-  async frame() {
-    const res = await fetch(
-      "http://" + this.http.ipAddress + ":8080/?action=stream",
-      {
-        redirect: "error",
-        signal: AbortSignal.timeout(4500),
-      },
-    );
-    let frame = Buffer.alloc(0);
-    for await (const chunk of res.body) {
-      frame = Buffer.concat([frame, chunk]);
-      if (frame.length > 2 ** 21) break;
-      const start = frame.indexOf(Buffer.from([255, 216]));
-      const end = frame.indexOf(Buffer.from([255, 217]), start + 2);
-      if (start >= 0 && end > start) return frame.subarray(start, end + 2);
-    }
-    throw new RangeError("Camera unavailable.");
+    this.feed ??= new Camera(this.host);
+    return this.feed.frame();
   }
 }

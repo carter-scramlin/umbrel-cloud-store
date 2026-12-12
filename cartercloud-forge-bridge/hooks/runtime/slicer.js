@@ -305,7 +305,7 @@ export class Slicer {
   async poll(id) {
     const j = this.job(id),
       path = "/jobs/" + j.remote;
-    const { state, stage } = await this.api(path);
+    const { state, stage, error, error_code } = await this.api(path);
     if (
       [
         "idle",
@@ -322,7 +322,15 @@ export class Slicer {
       state === "done",
       "Slice " +
         state +
-        ". Check the model, plate and profiles in PancakeSlicer.",
+        ". " +
+        String(
+          error ||
+            error_code ||
+            "Check the model, plate and profiles in PancakeSlicer.",
+        )
+          .replace(/https?:\/\/\S+|[a-f0-9]{32,}/gi, "…")
+          .replace(/[\r\n]+/g, " ")
+          .slice(0, 165),
     );
     if (!j.digest) {
       const data = await this.api(path + "/download");
