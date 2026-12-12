@@ -1,3 +1,5 @@
+import { copies } from "./geometry.js";
+import { overrides, inspect } from "./tuning.js";
 import { request } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { check, mappings } from "./printer.js";
@@ -195,6 +197,23 @@ export class Slicer {
       slots: profiles.map((s) => s.id),
       layerHeight: height,
     };
+    const settings = overrides(options);
+    const live = await printer.read();
+    const selected = tools.map((t) => live.slots.find((s) => s.id === t.slot));
+    if (options.format === 21) {
+      check(
+        selected.every(
+          (s, i) =>
+            s && s.color === tools[i].color && s.material === tools[i].material,
+        ),
+        "IFS changed. Review your colors again.",
+      );
+      library.project = {
+        filaments: selected.map((s) => ({ filament_colour: [s.color] })),
+      };
+    }
+    if (Object.keys(settings).length)
+      library.project = { ...library.project, process: settings };
     const a = await this.api("/resolve", "POST", library);
     check(
       a.printer.status.ok &&
@@ -222,7 +241,25 @@ export class Slicer {
       material: first(f.values.filament_type),
       color: first(f.values.filament_colour)?.slice(0, 7) || profiles[i].color,
     }));
-    const expected = mappings(planned, (await printer.read()).slots);
+    const expected = mappings(planned, live.slots);
+    const count = options.copies ?? 1;
+    check(count === 1 || type === "stl", "Use a single copy for 3MF.");
+    data = copies(data, count);
+    const plate = options.plate;
+    if (plate != null)
+      check(
+        type === "3mf" && Number.isInteger(plate) && plate > 0 && plate <= 999,
+        "Invalid plate selection.",
+      );
+    if (options.format === 21)
+      check(
+        expected.every(
+          (m) =>
+            m.slotMaterialColor.toUpperCase() ===
+            m.toolMaterialColor.toUpperCase(),
+        ),
+        "The slicer profile did not accept your selected colors.",
+      );
     const sha256 = sha(data);
     await this.api("/blobs/" + sha256, "PUT", data);
     const id = randomUUID().replaceAll("-", "");
@@ -234,6 +271,8 @@ export class Slicer {
         files: [{ name: "model." + type, sha256 }],
         output: "gcode",
         force_planar: true,
+        ...(plate ? { plate_index: plate } : {}),
+        ...(Object.keys(settings).length ? { settings } : {}),
         filename: "forge-" + id,
       },
       id,
@@ -243,6 +282,13 @@ export class Slicer {
       if (v.expires < Date.now()) this.jobs.delete(k);
     this.jobs.set(id, {
       remote: job.id,
+      settings:
+        options.format === 21
+          ? { layer_height: height, ...settings }
+          : settings,
+      copies: count,
+      plate,
+      printerKey: printer.key?.(),
       blocked,
       expires: Date.now() + 3600000,
       planned,
@@ -286,6 +332,9 @@ export class Slicer {
         if (!(error instanceof RangeError)) throw error;
         j.blocked ||= error.message;
       }
+      const audit = inspect(data, j.settings);
+      j.actual = audit.actual;
+      j.blocked ||= audit.problem || "";
       j.size = data.length;
       j.digest = sha(data);
     }
@@ -296,9 +345,12 @@ export class Slicer {
       time: j.time,
       digest: j.digest,
       mappings: j.expected,
+      actual: j.actual,
+      copies: j.copies,
+      plate: j.plate,
     };
   }
-  async send(id, digest, printer) {
+  async send(id, digest, printer, start = true) {
     const j = this.job(id);
     check(!j.blocked, j.blocked);
     check(
@@ -308,7 +360,8 @@ export class Slicer {
     j.used = true; // Never retry an ambiguous physical action.
     const data = await this.api("/jobs/" + j.remote + "/download");
     check(sha(data) === j.digest, "The artifact changed. Slice again.");
-    await printer.send(id, data, j.planned, j.expected, j.leveling);
+    check(printer.key?.() === j.printerKey, "Printer changed. Prepare again.");
+    await printer.send(id, data, j.planned, j.expected, j.leveling, start);
     return { accepted: true };
   }
 }

@@ -50,9 +50,12 @@ export function mappings(tools, slots) {
 
 export class Printer {
   constructor(serial, code, host, httpPort = 8898) {
+    this.host = host;
+    this.serial = serial;
     this.http = new ff.HttpCore(host, serial, code, { httpPort });
     this.http.http.interceptors.request.use((config) => {
-      if (!config.timeout) config.timeout = 65000;
+      if (config.url?.endsWith("/detail")) config.timeout = 5000;
+      else if (!config.timeout) config.timeout = 65000;
       return config;
     });
     Object.assign(this.http.http.defaults, {
@@ -88,6 +91,13 @@ export class Printer {
     } = ff.snapshotFromMachineInfo(info, this.device.capabilities);
     const p = job?.progress;
     return {
+      model: "FlashForge AD5X",
+      capabilities: {
+        ifs: !!ifs,
+        camera: !!d.cameraStreamUrl,
+        leveling: true,
+        controls: ["pause", "resume", "cancel"],
+      },
       state,
       name: job?.fileName ?? "",
       progress: p?.percentage ?? 0,
@@ -129,7 +139,7 @@ export class Printer {
       "Command unconfirmed. Check the printer before retrying.",
     );
   }
-  async send(id, data, tools, expected, leveling) {
+  async send(id, data, tools, expected, leveling, start = true) {
     const s = await this.read();
     check(
       s.state === "Ready" && !s.error && !s.changing,
@@ -147,8 +157,8 @@ export class Printer {
       check(
         await this.device.uploadFile({
           filePath,
-          startPrint: true,
-          levelingBeforePrint: leveling,
+          startPrint: start,
+          levelingBeforePrint: start && leveling,
           materialMappings,
         }),
         "Upload unconfirmed. Check AD5X before retrying.",
@@ -158,6 +168,13 @@ export class Printer {
     }
   }
   async camera() {
+    if (this.frameTask) return this.frameTask;
+    this.frameTask = this.frame().finally(() => {
+      this.frameTask = null;
+    });
+    return this.frameTask;
+  }
+  async frame() {
     const res = await fetch(
       "http://" + this.http.ipAddress + ":8080/?action=stream",
       {

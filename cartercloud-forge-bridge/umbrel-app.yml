@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: cartercloud-forge-bridge
 category: utilities
 name: Forge Bridge
-version: "0.2.0"
+version: "2.1.0"
 tagline: Connect Forge for Android to your AD5X
 description: >-
   Monitor a FlashForge AD5X, view the camera and IFS materials, and slice models
@@ -10,17 +10,15 @@ description: >-
   home or reach Umbrel over your private Tailscale network.
 
 
-  Requires Carter Cloud PancakeSlicer with one saved Flashforge LAN connection.
-  Forge reads its printer connection directory, including the pairing code,
-  through a read-only mount. Printer credentials stay on Umbrel. Open this app
-  for pairing instructions and use the app password from Umbrel with Forge 0.2.0
-  or later. The phone uses private HTTPS on port 8396.
-
+  Uses your existing Carter Cloud PancakeSlicer connection through a read-only
+  mount. You can also pair an AD5X by IP and LAN code in the dashboard.
+  Scan a temporary QR in Forge 2.1 or use an existing app password. Mobile
+  connections use private HTTPS on port 8396.
 
   Physical controls are off by default. Enable them only after verifying the
   printer and profiles. Jobs requiring manual filament changes cannot start
   automatically. No ZMod, public tunnel or router forwarding is required.
-releaseNotes: "Initial release with automatic pairing import, Android HTTPS and read-only monitoring by default."
+releaseNotes: "Pair with a one-time QR, check the AD5X and test PancakeSlicer from the dashboard. Adds live color mapping, verified slice settings and plate selection. Existing pairings remain valid."
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-forge-bridge
 repo: https://github.com/carter-scramlin/umbrel-cloud-store

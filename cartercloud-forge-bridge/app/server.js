@@ -16,11 +16,13 @@ async function read(req, limit = 8192) {
   return Buffer.concat(chunks);
 }
 
-export function bridge({ token, printer, slicer, writes = false, tls }) {
+export function bridge(config) {
+  const { token, printer, writes = false, tls, devices, diagnostics } = config;
   check(token.length >= 32, "Use a random token of at least 32 characters.");
   const key = Buffer.from("Bearer " + token);
   let busy = false;
   const listener = async (req, res) => {
+    const slicer = config.slicer;
     res.setHeader("Cache-Control", "no-store");
     const reply = (body, status = 200) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -28,11 +30,38 @@ export function bridge({ token, printer, slicer, writes = false, tls }) {
     };
     try {
       const auth = Buffer.from(req.headers.authorization || "");
-      if (auth.length !== key.length || !timingSafeEqual(auth, key))
-        return reply({ message: "Check your bridge token." }, 401);
+      const owner = auth.length === key.length && timingSafeEqual(auth, key);
       const route = req.method + " " + req.url;
+      if (devices && route === "POST /pair")
+        return reply(devices.redeem(JSON.parse(await read(req)).ticket));
+      if (!owner && !devices?.valid(auth.toString()))
+        return reply(
+          { message: "Pair this phone again in Forge Bridge." },
+          401,
+        );
+      if (owner && devices && route === "POST /invite")
+        return reply(devices.invite());
+      if (owner && diagnostics && route === "GET /diagnostics")
+        return reply(await diagnostics());
       if (route === "GET /status")
-        return reply({ ...(await printer.read()), writes });
+        return reply({
+          ...(await printer.read()),
+          writes,
+          hosts: devices?.hosts(),
+        });
+      if (owner && route === "POST /transfer") {
+        const data = JSON.parse(await read(req));
+        check(
+          !busy && data.confirm === "upload-only",
+          "Confirm file transfer without printing.",
+        );
+        busy = true;
+        try {
+          return reply(await slicer.send(data.id, data.digest, printer, false));
+        } finally {
+          busy = false;
+        }
+      }
       if (route === "GET /camera") {
         const frame = await printer.camera();
         res.writeHead(200, { "Content-Type": "image/jpeg" });
@@ -87,7 +116,10 @@ export function bridge({ token, printer, slicer, writes = false, tls }) {
       );
     }
   };
-  return tls ? secureServer(tls, listener) : createServer(listener);
+  const server = tls ? secureServer(tls, listener) : createServer(listener);
+  server.requestTimeout = 120000;
+  server.headersTimeout = 15000;
+  return server;
 }
 
 export function privateAddress(ip, tailnet = false) {
