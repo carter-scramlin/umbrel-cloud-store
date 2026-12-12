@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: cartercloud-forge-bridge
 category: utilities
 name: Forge Bridge
-version: "2.1.0+4"
+version: "2.1.0+5"
 tagline: Connect Forge for Android to your AD5X
 description: >-
   Monitor a FlashForge AD5X, view the camera and IFS materials, and slice models

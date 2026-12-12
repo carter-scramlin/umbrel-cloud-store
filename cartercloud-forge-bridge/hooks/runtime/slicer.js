@@ -219,7 +219,13 @@ export class Slicer {
     if (tools.length > 1) {
       library.project = {
         ...library.project,
-        process: { ...settings, wipe_tower_x: [15], wipe_tower_y: [155] },
+        // Keep the tower at print height to avoid downward travel beside printed objects.
+        process: {
+          ...settings,
+          wipe_tower_x: [15],
+          wipe_tower_y: [155],
+          wipe_tower_no_sparse_layers: "0",
+        },
       };
     }
     const a = await this.api("/resolve", "POST", library);
