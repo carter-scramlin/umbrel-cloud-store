@@ -71,7 +71,12 @@ async function diagnostics() {
       store.save({ last: Date.now() });
     return {
       connected: true,
-      version: about.version || health.server_revision?.slice(0, 12),
+      version:
+        about.revision?.match(/^v?[0-9]+\.[0-9]+\.[0-9]+(?:[+.\w-]*)$/)?.[0] ||
+        about.version ||
+        health.server_revision?.slice(0, 12),
+      queued: health.queued,
+      running: health.running,
       engine: health.engine_state,
       profiles: c.printers.length,
       ready,

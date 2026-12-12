@@ -63,7 +63,14 @@ export function devices(store, pin, domain) {
     invalidate() {
       pending = null;
     },
-    invite() {
+    remove(auth) {
+      const key = digest(auth.slice(7)).toString("hex");
+      store.save({ devices: store.get().devices.filter((x) => x !== key) });
+    },
+    invite(settings) {
+      if (settings?.local)
+        store.save({ hosts: addresses(settings.local, settings.remote) });
+
       const ticket = randomBytes(24).toString("hex");
       pending = { hash: digest(ticket), expires: Date.now() + 120000 };
       return { ticket, pin, ...hosts() };

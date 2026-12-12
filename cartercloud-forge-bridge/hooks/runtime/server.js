@@ -40,7 +40,13 @@ export function bridge(config) {
           401,
         );
       if (owner && devices && route === "POST /invite")
-        return reply(devices.invite());
+        return reply(
+          devices.invite(JSON.parse((await read(req)).toString() || "{}")),
+        );
+      if (devices && !owner && route === "POST /unpair") {
+        devices.remove(auth.toString());
+        return reply({ removed: true });
+      }
       if (owner && diagnostics && route === "GET /diagnostics")
         return reply(await diagnostics());
       if (route === "GET /status")

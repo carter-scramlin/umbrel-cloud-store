@@ -23,7 +23,9 @@ test("Invitation is single-use, credentials survive restart, revocation and expi
     again = devices(b, pin, "bridge.local");
   assert(again.valid("Bearer " + r.token));
   assert(!readFileSync(root + "/configuration.v1").includes(r.token));
-  b.save({ devices: [] });
+  const other = again.redeem(again.invite().ticket);
+  again.remove("Bearer " + r.token);
+  assert(again.valid("Bearer " + other.token));
   assert(!again.valid("Bearer " + r.token));
   const exp = again.invite();
   t.mock.method(Date, "now", () => exp.time || Number.MAX_SAFE_INTEGER);

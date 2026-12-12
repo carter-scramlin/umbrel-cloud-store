@@ -15,9 +15,9 @@ Portainer installation is required.
 ## Forge Bridge
 
 Install **Forge Bridge** alongside Carter Cloud PancakeSlicer to connect Forge
-for Android 0.2.0 or later to a LAN-only FlashForge AD5X. Open the app for
-pairing instructions. Use the generated app password and keep the phone API
-on your private network. Physical actions start disabled.
+for Android 2.1 to a LAN-only FlashForge AD5X. Open Forge Bridge in Umbrel,
+enter the optional Tailscale address and create a temporary pairing QR.
+Existing credentials continue to work. Physical starts are disabled by default.
 
 [Pairing, Tailscale and printer controls](cartercloud-forge-bridge/README.md)
 
