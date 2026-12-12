@@ -214,6 +214,14 @@ export class Slicer {
     }
     if (Object.keys(settings).length)
       library.project = { ...library.project, process: settings };
+    // Orca defaults to Y=220, exactly on the edge of this 220 mm bed.
+    // Pass a project-local position. Pancake still enforces collision and plate checks.
+    if (tools.length > 1) {
+      library.project = {
+        ...library.project,
+        process: { ...settings, wipe_tower_x: [15], wipe_tower_y: [155] },
+      };
+    }
     const a = await this.api("/resolve", "POST", library);
     check(
       a.printer.status.ok &&
