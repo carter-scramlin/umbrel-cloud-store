@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Forge Bridge</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
+      margin: 0;
+      color: #16253c;
+      background: #f2f6f9;
+    }
+    main {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: clamp(14px, 4vw, 32px);
+    }
+    header,
+    section {
+      padding: clamp(20px, 5vw, 32px);
+      border-radius: 24px;
+    }
+    header {
+      color: white;
+      background: linear-gradient(130deg, #263f58, #0d192b);
+    }
+    header div {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 650;
+      color: #77f2db;
+    }
+    h1 {
+      line-height: 1.12;
+      font-size: clamp(30px, 6vw, 40px);
+      margin: 22px 0 12px;
+      letter-spacing: -1.2px;
+    }
+    p {
+      margin: 5px 0;
+      color: #485d74;
+    }
+    header p {
+      color: #c7d4e4;
+    }
+    section {
+      background: white;
+      margin: 16px 0;
+    }
+    h2 {
+      font-size: 20px;
+      line-height: 1.25;
+      margin: 0 0 12px;
+    }
+    ol {
+      padding-inline-start: 24px;
+      margin-bottom: 0;
+    }
+    li {
+      padding-left: 5px;
+      margin-top: 15px;
+    }
+    li::marker {
+      color: #006e67;
+      font-weight: 700;
+    }
+    code {
+      display: block;
+      font-size: 16px;
+      overflow-wrap: anywhere;
+      background: #e0f7f1;
+      color: #015d56;
+      border-radius: 12px;
+      padding: 12px;
+      margin: 10px 0;
+      user-select: all;
+    }
+    strong {
+      font-weight: 650;
+    }
+    small {
+      color: #4e6376;
+      font-size: 14px;
+      display: block;
+      margin: 8px 0;
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <svg
+          viewBox="0 0 40 40"
+          width="32"
+          height="32"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            d="M1 10 20 0 39 10 20 20ZM1 15 20 25 39 15V20L20 30 1 20ZM1 25 20 35 30 30V35L20 40 1 30Z"
+          /></svg
+        >Forge Bridge
+      </div>
+      <h1>Connect your AD5X</h1>
+      <p>Your bridge is running on Umbrel.</p>
+    </header>
+    <section>
+      <h2>Pair Forge for Android</h2>
+      <ol>
+        <li>
+          Open <strong>Forge 0.2.0</strong> or later on your phone. Tap the
+          settings gear.
+        </li>
+        <li>
+          At home, use this bridge address<code>https://{{domain}}:8396</code>
+          <small
+            >For access anywhere, connect Tailscale on your phone. Use Umbrel’s
+            Tailscale IPv4 address or full .ts.net name with HTTPS and port
+            8396.</small
+          >
+        </li>
+        <li>
+          Copy the <strong>Forge Bridge app password</strong> from Umbrel’s app
+          credentials. Paste it into Forge and tap
+          <strong>Verify and connect</strong>.
+        </li>
+      </ol>
+    </section>
+    <section>
+      <h2>PancakeSlicer</h2>
+      <p>{{pairing}}</p>
+      <small
+        >Forge checks printer status when your phone connects. Restart Forge
+        Bridge if you replace saved credentials.</small
+      >
+      <h2 style="margin-top: 22px">Printer controls</h2>
+      <p>{{actions}}</p>
+      <small
+        >After verifying your profiles, you can allow physical printing in
+        Umbrel’s Forge Bridge settings using ENABLE_PRINTER_ACTIONS. Keep port
+        8396 private.</small
+      >
+    </section>
+  </main>
+</html>

@@ -1,0 +1,45 @@
+manifestVersion: 2.0
+id: cartercloud-forge-bridge
+category: utilities
+name: Forge Bridge
+version: "0.2.0"
+tagline: Connect Forge for Android to your AD5X
+description: >-
+  Monitor a FlashForge AD5X, view the camera and IFS materials, and slice models
+  in PancakeSlicer from Forge for Android. Use the printer in LAN-only mode at
+  home or reach Umbrel over your private Tailscale network.
+
+
+  Requires Carter Cloud PancakeSlicer with one saved Flashforge LAN connection.
+  Forge reads its printer connection directory, including the pairing code,
+  through a read-only mount. Printer credentials stay on Umbrel. Open this app
+  for pairing instructions and use the app password from Umbrel with Forge 0.2.0
+  or later. The phone uses private HTTPS on port 8396.
+
+
+  Physical controls are off by default. Enable them only after verifying the
+  printer and profiles. Jobs requiring manual filament changes cannot start
+  automatically. No ZMod, public tunnel or router forwarding is required.
+releaseNotes: "Initial release with automatic pairing import, Android HTTPS and read-only monitoring by default."
+developer: Carter Cloud
+website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-forge-bridge
+repo: https://github.com/carter-scramlin/umbrel-cloud-store
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+dependencies:
+  - cartercloud-pancakeslicer
+port: 8395
+gallery: []
+path: ""
+defaultUsername: ""
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-forge-bridge/icon.svg
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
+storage:
+  dataRoot: data
+environment:
+  - name: ENABLE_PRINTER_ACTIONS
+    services: [server]
+    default: "no"
+    options: ["no", "yes"]
+    note: Set to yes to allow physical print starts, pause, resume and cancellation from paired phones. Verify the printer and profiles first.

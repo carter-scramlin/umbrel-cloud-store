@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, and **AD5X Link (beta)** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, and **Forge Bridge** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -11,6 +11,15 @@ No Portainer or separate database installation is required.
 
 This repository contains the app store definitions at its root. No separate
 Portainer installation is required.
+
+## Forge Bridge
+
+Install **Forge Bridge** alongside Carter Cloud PancakeSlicer to connect Forge
+for Android 0.2.0 or later to a LAN-only FlashForge AD5X. Open the app for
+pairing instructions. Use the generated app password and keep the phone API
+on your private network. Physical actions start disabled.
+
+[Pairing, Tailscale and printer controls](cartercloud-forge-bridge/README.md)
 
 ## Pydio Cells
 

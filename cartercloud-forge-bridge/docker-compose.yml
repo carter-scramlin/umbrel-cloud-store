@@ -1,0 +1,48 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-forge-bridge_server_1
+      APP_PORT: 8080
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "chown 65532:65532 /data && chmod 700 /data"]
+  server:
+    image: node:24.22.2-bookworm@sha256:e7add2a490bb17d97b485b8641bd88455fff7839ade0f5eba493c3508124d413
+    user: "65532:65532"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      HOME: /tmp
+      FORGE_PASSWORD: "${APP_PASSWORD}"
+      FORGE_DOMAIN: "${DEVICE_DOMAIN_NAME:-umbrel.local}"
+      ENABLE_PRINTER_ACTIONS: "${ENABLE_PRINTER_ACTIONS:-no}"
+    volumes:
+      - ${APP_DATA_DIR}/app:/opt/forge:ro
+      - ${APP_DATA_DIR}/data:/data
+      - type: bind
+        source: ${APP_FORGE_PANCAKE_DATA}/library/printers
+        target: /run/pairing
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "0.0.0.0:8396:8396"
+    command: [sh, /opt/forge/start.sh]
+    read_only: true
+    tmpfs: ["/tmp:size=200m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 6s
+      start_period: 3m
