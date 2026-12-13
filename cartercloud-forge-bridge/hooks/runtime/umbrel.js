@@ -246,6 +246,10 @@ createServer(async (req, res) => {
         store.save({ printer: null });
         cached = null;
         return json({ message: "Using PancakeSlicer pairing." });
+      case "/camera-test": {
+        const frame = await device().camera();
+        return json({ message: "Camera responding • " + Math.ceil(frame.length / 1024) + " KB frame received." });
+      }
       case "/test":
         await device().read();
         return json({ message: "AD5X authenticated. Live status received." });

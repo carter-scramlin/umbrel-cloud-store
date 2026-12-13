@@ -59,7 +59,7 @@ async function refresh() {
                 s.minutes +
                 " min remaining"
               : "No active job",
-            s.camera ? "Camera available" : "Camera unavailable",
+            s.camera ? "Camera detected • Test camera to verify live frames" : "Camera unavailable",
             s.error ? "Printer error " + s.error : "",
           ]
             .filter(Boolean)
