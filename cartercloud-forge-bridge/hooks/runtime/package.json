@@ -1,6 +1,6 @@
 {
   "name": "cartercloud-forge-bridge",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Private Umbrel bridge for Forge and the FlashForge AD5X",
   "main": "umbrel.js",
   "scripts": {

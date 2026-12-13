@@ -1,3 +1,4 @@
+import { Timelapses } from "./timelapse.js";
 import { station } from "./station.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -45,6 +46,7 @@ function device() {
 }
 const printer = {
   station: station(device),
+  acknowledge: (ticket) => device().acknowledge(ticket),
   read: () => device().read(),
   camera: () => device().camera(),
   control: (...args) => device().control(...args),
@@ -151,6 +153,7 @@ async function testSlice() {
 }
 const api = bridge({
   ...keys,
+  lapses: new Timelapses(root, device),
   printer,
   get slicer() {
     return slicer;
@@ -248,7 +251,12 @@ createServer(async (req, res) => {
         return json({ message: "Using PancakeSlicer pairing." });
       case "/camera-test": {
         const frame = await device().camera();
-        return json({ message: "Camera responding • " + Math.ceil(frame.length / 1024) + " KB frame received." });
+        return json({
+          message:
+            "Camera responding • " +
+            Math.ceil(frame.length / 1024) +
+            " KB frame received.",
+        });
       }
       case "/test":
         await device().read();

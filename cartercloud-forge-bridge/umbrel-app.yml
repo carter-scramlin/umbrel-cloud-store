@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: cartercloud-forge-bridge
 category: utilities
 name: Forge Bridge
-version: "2.2.0+2"
+version: "2.3.0"
 tagline: Connect Forge for Android to your AD5X
 description: >-
   Monitor a FlashForge AD5X, view the camera and IFS materials, and slice models
@@ -12,13 +12,13 @@ description: >-
 
   Uses your existing Carter Cloud PancakeSlicer connection through a read-only
   mount. You can also pair an AD5X by IP and LAN code in the dashboard.
-  Scan a temporary QR in Forge 2.2 or use an existing app password. Mobile
+  Scan a temporary QR in Forge 2.3 or use an existing app password. Mobile
   connections use private HTTPS on port 8396.
 
   Physical controls are off by default. Enable them only after verifying the
   printer and profiles. Jobs requiring manual filament changes cannot start
   automatically. No ZMod, public tunnel or router forwarding is required.
-releaseNotes: "Review and start stored AD5X jobs, manage IFS slots, and recover slow camera streams. Printer actions require confirmation and remain off by default."
+releaseNotes: "Confirm an empty bed to dismiss finished or cancelled job prompts. Record optional private timelapses on Umbrel and watch them in Forge. Keeps existing permissions and pairing."
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-forge-bridge
 repo: https://github.com/carter-scramlin/umbrel-cloud-store
@@ -40,4 +40,4 @@ environment:
     services: [server]
     default: "no"
     options: ["no", "yes"]
-    note: Set to yes to allow physical print starts, pause, resume, cancellation and filament controls from paired phones. Verify the printer and profiles first.
+    note: Set to yes to allow physical print starts, pause, resume, cancellation, bed confirmation, recording and filament controls from paired phones. Verify the printer and profiles first.

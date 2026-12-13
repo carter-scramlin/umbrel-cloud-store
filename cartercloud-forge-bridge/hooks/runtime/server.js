@@ -17,7 +17,15 @@ async function read(req, limit = 8192) {
 }
 
 export function bridge(config) {
-  const { token, printer, writes = false, tls, devices, diagnostics } = config;
+  const {
+    token,
+    printer,
+    lapses,
+    writes = false,
+    tls,
+    devices,
+    diagnostics,
+  } = config;
   check(token.length >= 32, "Use a random token of at least 32 characters.");
   const key = Buffer.from("Bearer " + token);
   let busy = false;
@@ -53,6 +61,8 @@ export function bridge(config) {
         return reply({
           ...(await printer.read()),
           writes,
+          timelapse: !!lapses,
+          recording: !!lapses?.current,
           hosts: devices?.hosts(),
         });
       if (owner && route === "POST /transfer") {
@@ -67,6 +77,15 @@ export function bridge(config) {
         } finally {
           busy = false;
         }
+      }
+      if (route === "GET /timelapses" && lapses) return reply(lapses.list());
+      const shot = /^GET \/timelapses\/([a-f0-9-]{36})\/([0-9]{1,6})$/.exec(
+        route,
+      );
+      if (shot && lapses) {
+        const bytes = await lapses.frame(shot[1], Number(shot[2]));
+        res.writeHead(200, { "Content-Type": "image/jpeg" });
+        return res.end(bytes);
       }
       if (route === "GET /camera") {
         const frame = await printer.camera();
@@ -100,6 +119,8 @@ export function bridge(config) {
       if (
         [
           "POST /send",
+          "POST /clear",
+          "POST /timelapses",
           "POST /control",
           "POST /stored",
           "POST /filament",
@@ -110,10 +131,38 @@ export function bridge(config) {
         check(!busy && data.confirm === true, "Action busy or not confirmed.");
         busy = true;
         try {
-          if (kind)
-            return reply(await printer.station.execute(kind, data, principal));
-          if (route === "POST /send")
-            return reply(await slicer.send(data.id, data.digest, printer));
+          if (route === "POST /clear") {
+            check(
+              data.bedClear === true,
+              "Confirm the bed is physically clear.",
+            );
+            await printer.acknowledge(data.ticket);
+            return reply({ accepted: true });
+          }
+          if (route === "POST /timelapses" && lapses)
+            return reply(await lapses.command(data));
+          if (kind || route === "POST /send") {
+            const record = data.record === true && kind !== "filament";
+            if (record) lapses.available();
+            const device = record ? lapses.device() : null;
+            const result = kind
+              ? await printer.station.execute(kind, data, principal)
+              : await slicer.send(data.id, data.digest, printer, true, record);
+            if (record) {
+              // Once accepted, a recorder error must never look like a failed print.
+              try {
+                lapses.begin(
+                  device,
+                  result.fileName || "Forge-" + data.id.slice(0, 12) + ".gcode",
+                  true,
+                );
+              } catch {
+                result.warning =
+                  "Print accepted. Recording unavailable. Check Umbrel storage.";
+              }
+            }
+            return reply(result);
+          }
           check(
             ["pause", "resume", "cancel"].includes(data.action),
             "Invalid action.",

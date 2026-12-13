@@ -79,6 +79,7 @@ test("AD5X protocol for saved files and IFS, confirmation replay and state chang
       slots: [2, 1],
       leveling: true,
       clearPlate: true,
+      record: true,
     };
   };
   let data = await prepare();
@@ -86,6 +87,7 @@ test("AD5X protocol for saved files and IFS, confirmation replay and state chang
   await api.execute("stored", data, "a");
   await assert.rejects(api.execute("stored", data, "a"));
   assert.equal(commands[0].fileName, filename);
+  assert.equal(commands[0].timeLapseVideo, true);
   assert.equal(commands[0].materialMappings[0].slotId, 2);
   assert.deepEqual(
     commands[0].materialMappings.map((t) => t.toolId),

@@ -13,7 +13,10 @@ export class Camera {
   idleAfterResponse() {
     clearTimeout(this.idle);
     if (!this.waiting.size)
-      this.idle = setTimeout(() => this.stream?.abort(), 4200);
+      this.idle = setTimeout(
+        () => this.stream?.abort(),
+        this.recording ? 20000 : 4200,
+      );
   }
   async frame() {
     const now = Date.now();

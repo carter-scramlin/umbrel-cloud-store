@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Camera } from "./camera.js";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -91,8 +92,18 @@ export class Printer {
       materialStation: ifs,
     } = ff.snapshotFromMachineInfo(info, this.device.capabilities);
     const p = job?.progress;
+    const idle =
+      ["Ready", "Completed", "Cancelled"].includes(state) &&
+      !Number(ifs?.stateAction ?? 0) &&
+      (!d.errorCode || /^0+$/.test(d.errorCode));
+    const key = idle
+      ? JSON.stringify([state, d.printFileName, d.printDuration, d.printLayer])
+      : null;
+    if (!key || this.clearance?.key !== key)
+      this.clearance = key ? { key, ticket: randomUUID() } : null;
     return {
       model: "FlashForge AD5X",
+      clearTicket: this.clearance?.ticket || "",
       capabilities: {
         ifs: !!ifs,
         camera: !!d.cameraStreamUrl,
@@ -128,6 +139,18 @@ export class Printer {
       })),
     };
   }
+  async acknowledge(ticket) {
+    const s = await this.read();
+    check(
+      ticket && s.clearTicket === ticket,
+      "Printer state changed. Check the screen and bed again.",
+    );
+    this.clearance = null;
+    check(
+      await this.device.clearPlatform(),
+      "Could not confirm dismissal. Check the AD5X screen.",
+    );
+  }
   async control(action, name) {
     const status = await this.read();
     const allowed = {
@@ -144,7 +167,15 @@ export class Printer {
       "Command unconfirmed. Check the printer before retrying.",
     );
   }
-  async send(id, data, tools, expected, leveling, start = true) {
+  async send(
+    id,
+    data,
+    tools,
+    expected,
+    leveling,
+    start = true,
+    record = false,
+  ) {
     const s = await this.read();
     check(
       s.state === "Ready" && !s.error && !s.changing,
@@ -163,6 +194,7 @@ export class Printer {
         await this.device.uploadFile({
           filePath,
           startPrint: start,
+          timeLapseVideo: start && record,
           levelingBeforePrint: start && leveling,
           materialMappings,
         }),
@@ -172,8 +204,9 @@ export class Printer {
       await rm(dir, { recursive: true, force: true });
     }
   }
-  async camera() {
+  async camera(recording = false) {
     this.feed ??= new Camera(this.host);
+    if (recording) this.feed.recording = true;
     return this.feed.frame();
   }
 }

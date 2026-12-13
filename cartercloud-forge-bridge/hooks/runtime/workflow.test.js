@@ -52,7 +52,14 @@ test("authentication and default write lock", async (t) => {
   const port = await start(t, bridge({ token }));
   const url = "http://127.0.0.1:" + port;
   assert.equal((await fetch(url + "/status")).status, 401);
-  for (const path of ["/send", "/control", "/stored", "/filament"]) {
+  for (const path of [
+    "/send",
+    "/control",
+    "/stored",
+    "/filament",
+    "/clear",
+    "/timelapses",
+  ]) {
     const res = await fetch(url + path, {
       headers: auth,
       method: "POST",
@@ -201,6 +208,7 @@ test("stock HTTP and Pancake workflow use loopback fixtures exclusively", async 
   assert.equal(upload, undefined);
   await call("/send", { id, digest, confirm: true });
   assert.equal(upload.printnow, "true");
+  assert.equal(upload.timelapsevideo, "false");
   assert.equal(upload.levelingbeforeprint, "true");
   assert.deepEqual(
     JSON.parse(Buffer.from(upload.materialmappings, "base64")),
@@ -224,6 +232,28 @@ test("stock HTTP and Pancake workflow use loopback fixtures exclusively", async 
   );
   await call("/control", { ...control, action: "cancel" });
   assert.deepEqual(controls, ["pause", "continue", "cancel"]);
+  await call(
+    "/clear",
+    { confirm: true, bedClear: true, ticket: "stale" },
+    {},
+    422,
+  );
+  state = "cancel";
+  const cancelled = await call("/status");
+  assert.equal(cancelled.state, "Cancelled");
+  const clear = {
+    confirm: true,
+    bedClear: true,
+    ticket: cancelled.clearTicket,
+  };
+  await call("/clear", { ...clear, bedClear: false }, {}, 422);
+  await call("/clear", clear);
+  assert.equal(controls.at(-1), "setClearPlatform");
+  await call("/clear", clear, {}, 422);
+  state = "completed";
+  const finished = await call("/status");
+  state = "printing";
+  await call("/clear", { ...clear, ticket: finished.clearTicket }, {}, 422);
   state = "ready";
   const next = await call("/slice", model, options);
   await call("/slice/" + next.id);

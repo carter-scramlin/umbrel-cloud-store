@@ -372,7 +372,7 @@ export class Slicer {
       plate: j.plate,
     };
   }
-  async send(id, digest, printer, start = true) {
+  async send(id, digest, printer, start = true, record = false) {
     const j = this.job(id);
     check(!j.blocked, j.blocked);
     check(
@@ -383,7 +383,15 @@ export class Slicer {
     const data = await this.api("/jobs/" + j.remote + "/download");
     check(sha(data) === j.digest, "The artifact changed. Slice again.");
     check(printer.key?.() === j.printerKey, "Printer changed. Prepare again.");
-    await printer.send(id, data, j.planned, j.expected, j.leveling, start);
+    await printer.send(
+      id,
+      data,
+      j.planned,
+      j.expected,
+      j.leveling,
+      start,
+      record,
+    );
     return { accepted: true };
   }
 }

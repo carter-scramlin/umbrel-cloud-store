@@ -158,6 +158,7 @@ export function station(getPrinter) {
           await p.device.startLocalJob({
             fileName: job.name,
             levelingBeforePrint: data.leveling,
+            timeLapseVideo: data.record === true,
             materialMappings,
           }),
           uncertain,
@@ -202,7 +203,7 @@ export function station(getPrinter) {
           );
         }
       }
-      return { accepted: true };
+      return { accepted: true, fileName: job?.name };
     },
   };
 }
