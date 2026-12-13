@@ -15,7 +15,7 @@ test("camera tries snapshot when MJPEG fails, then backs off when both fail", as
     throw Error();
   });
   assert.equal((await camera.frame()).length, 5);
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   camera.updated = 0;
   await assert.rejects(camera.frame(), /No frames/);
   await assert.rejects(camera.frame(), /Retrying/);
@@ -47,8 +47,9 @@ test("AD5X protocol for saved files and IFS, confirmation replay and state chang
     };
     const file = {
       gcodeFileName: filename,
-      gcodeToolCnt: 1,
+      gcodeToolCnt: 2,
       gcodeToolDatas: [
+        { toolId: 3, materialName: "PLA", materialColor: "#067749" },
         { toolId: 0, materialName: "PLA", materialColor: "#F72224" },
       ],
     };
@@ -75,7 +76,7 @@ test("AD5X protocol for saved files and IFS, confirmation replay and state chang
     return {
       ticket,
       key: items[0].key,
-      slots: [2],
+      slots: [2, 1],
       leveling: true,
       clearPlate: true,
     };
@@ -86,6 +87,10 @@ test("AD5X protocol for saved files and IFS, confirmation replay and state chang
   await assert.rejects(api.execute("stored", data, "a"));
   assert.equal(commands[0].fileName, filename);
   assert.equal(commands[0].materialMappings[0].slotId, 2);
+  assert.deepEqual(
+    commands[0].materialMappings.map((t) => t.toolId),
+    [0, 3],
+  );
   data = await prepare();
   color = "#067749";
   await assert.rejects(api.execute("stored", data, "a"), /changed/);

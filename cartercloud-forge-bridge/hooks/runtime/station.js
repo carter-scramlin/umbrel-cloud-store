@@ -40,7 +40,13 @@ export async function files(printer) {
         tools.length !== count ||
         count > 4 ||
         tools.some(
-          (t, i) => t.index !== i || !t.material || !rgb.test(t.color),
+          (t, i) =>
+            !Number.isInteger(t.index) ||
+            t.index < 0 ||
+            t.index > 3 ||
+            (i > 0 && t.index === tools[i - 1].index) ||
+            !t.material ||
+            !rgb.test(t.color),
         ));
     return [
       {
@@ -48,6 +54,7 @@ export async function files(printer) {
         seconds: Number(row.printingTime) || 0,
         grams: Number(row.totalFilamentWeight) || 0,
         tools,
+        count,
         legacy,
         blocked: incomplete
           ? "Missing or unsupported tool data. Review on the AD5X."
@@ -142,6 +149,11 @@ export function station(getPrinter) {
               job.tools.map((t, i) => ({ ...t, slot: data.slots[i] })),
               s.slots,
             );
+        // Stored G-code can use a sparse subset of the four tool numbers.
+        materialMappings.forEach((mapping, i) => {
+          mapping.toolId = job.tools[i].index;
+        });
+        ff.validateMaterialMappings(materialMappings);
         check(
           await p.device.startLocalJob({
             fileName: job.name,
