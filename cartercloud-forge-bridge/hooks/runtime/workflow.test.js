@@ -52,7 +52,7 @@ test("authentication and default write lock", async (t) => {
   const port = await start(t, bridge({ token }));
   const url = "http://127.0.0.1:" + port;
   assert.equal((await fetch(url + "/status")).status, 401);
-  for (const path of ["/send", "/control"]) {
+  for (const path of ["/send", "/control", "/stored", "/filament"]) {
     const res = await fetch(url + path, {
       headers: auth,
       method: "POST",

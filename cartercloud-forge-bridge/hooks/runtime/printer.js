@@ -113,7 +113,10 @@ export class Printer {
       camera: !!d.cameraStreamUrl,
       error:
         d.errorCode && !/^0+$/.test(d.errorCode) ? String(d.errorCode) : "",
-      changing: !!ifs?.stateAction,
+      changing: Number(ifs?.stateAction ?? 0) !== 0,
+      ifsAction: Number(ifs?.stateAction ?? 0),
+      ifsStep: Number(ifs?.stateStep ?? 0),
+      ifsSlot: Number(d.matlStationInfo?.currentLoadSlot ?? 0),
       slots: (ifs?.slots ?? []).map((s) => ({
         id: s.slotId,
         material: s.materialType ?? "",
@@ -121,6 +124,7 @@ export class Printer {
           ? "#" + s.materialColor.replace(/^#/, "").slice(0, 6)
           : "",
         active: s.isActive,
+        present: !s.isEmpty,
       })),
     };
   }

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 import { createServer as secureServer } from "node:https";
 import { isIPv4 } from "node:net";
@@ -91,12 +91,27 @@ export function bridge(config) {
       }
       if (/^GET \/slice\/[a-f0-9]{32}$/.test(route))
         return reply(await slicer.poll(req.url.slice(7)));
-      if (["POST /send", "POST /control"].includes(route)) {
+      const kind = ["/stored", "/filament"].includes(req.url)
+        ? req.url.slice(1)
+        : null;
+      const principal = kind && createHash("sha256").update(auth).digest("hex");
+      if (kind && req.method === "GET")
+        return reply(await printer.station.review(kind, principal));
+      if (
+        [
+          "POST /send",
+          "POST /control",
+          "POST /stored",
+          "POST /filament",
+        ].includes(route)
+      ) {
         check(writes, "Printer actions disabled on Umbrel.");
         const data = JSON.parse(await read(req));
         check(!busy && data.confirm === true, "Action busy or not confirmed.");
         busy = true;
         try {
+          if (kind)
+            return reply(await printer.station.execute(kind, data, principal));
           if (route === "POST /send")
             return reply(await slicer.send(data.id, data.digest, printer));
           check(

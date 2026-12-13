@@ -1,3 +1,4 @@
+import { station } from "./station.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
@@ -43,6 +44,7 @@ function device() {
   return cached;
 }
 const printer = {
+  station: station(device),
   read: () => device().read(),
   camera: () => device().camera(),
   control: (...args) => device().control(...args),
