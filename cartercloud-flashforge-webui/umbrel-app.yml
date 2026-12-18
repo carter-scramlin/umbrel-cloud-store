@@ -1,0 +1,32 @@
+manifestVersion: 2.0
+id: cartercloud-flashforge-webui
+category: utilities
+name: FlashForge WebUI
+version: "1.2.0"
+tagline: Monitor and control FlashForge printers from your browser
+description: >-
+  A standalone web interface for FlashForge 3D printers, including live
+  monitoring, camera streaming, job upload and printer controls. Supports
+  Adventurer 5M, 5M Pro, AD5X, Creator 5 series and selected legacy models.
+
+
+  The upstream Docker image stores printer settings and pairing data
+  persistently on your Umbrel. Printer discovery uses local network broadcast;
+  enter the printer address manually if discovery is unavailable.
+releaseNotes: "Initial Carter Cloud store packaging of FlashForge WebUI v1.2.0."
+developer: Parallel-7
+website: https://gitlab.com/parallel-7/FlashForgeWebUI
+repo: https://github.com/Parallel-7/FlashForgeWebUI
+support: https://gitlab.com/parallel-7/FlashForgeWebUI/-/issues
+dependencies: []
+port: 3000
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-flashforge-webui/icon.svg
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
+storage:
+  dataRoot: data

@@ -1,0 +1,30 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-flashforge-webui_server_1
+      APP_PORT: 3000
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "chown -R 1000:1000 /data"]
+  server:
+    image: ghcr.io/parallel-7/flashforge-webui:1.2.0
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      HOME: /tmp
+      DATA_DIR: /data
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    ports:
+      - "3000:3000"
+    security_opt:
+      - no-new-privileges:true
