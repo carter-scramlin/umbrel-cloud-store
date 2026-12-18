@@ -1,0 +1,33 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-orcaslicer_server_1
+      APP_PORT: 3001
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/config:/config
+    command: [sh, -ec, "chown -R 1000:1000 /config"]
+  server:
+    image: lscr.io/linuxserver/orcaslicer:latest
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "${TZ:-Etc/UTC}"
+    volumes:
+      - ${APP_DATA_DIR}/config:/config
+    expose:
+      - "3001"
+      - "3002"
+    shm_size: "1gb"
+    security_opt:
+      - no-new-privileges:true
