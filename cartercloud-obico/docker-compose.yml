@@ -1,0 +1,126 @@
+x-web-defaults: &web-defaults
+  image: ghcr.io/thespaghettidetective/obico-web:2026.12.22@sha256:c18ea8e9f82312b903193d4cea67c8970954c7e7a08e9c8b34fb47af6a97d9c4
+  init: true
+  restart: unless-stopped
+  working_dir: /app
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  environment: &web-environment
+    VERSION: "2026.12.22"
+    DEBUG: "False"
+    WEBPACK_LOADER_ENABLED: "False"
+    SITE_USES_HTTPS: "False"
+    SITE_IS_PUBLIC: "False"
+    ACCOUNT_ALLOW_SIGN_UP: "False"
+    DATABASE_URL: sqlite:////data/db.sqlite3
+    REDIS_URL: redis://redis:6379
+    ML_API_HOST: http://ml_api:3333
+    INTERNAL_MEDIA_HOST: http://server:3334
+    OCTOPRINT_TUNNEL_PORT_RANGE: "0-0"
+  volumes:
+    - ${APP_DATA_DIR}/data:/data
+    - ${APP_DATA_DIR}/data/media:/app/static_build/media
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-obico_server_1
+      APP_PORT: 3334
+      # Obico must authenticate the printer agent and native app itself.
+      APP_AUTH_ENABLED: "false"
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "mkdir -p /data/media && chown 0:0 /data /data/media && chmod 700 /data /data/media"]
+  redis:
+    image: redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  ml_api:
+    image: ghcr.io/thespaghettidetective/obico-ml-api-cpu:2026.12.22@sha256:604bdcffb664bdf2c4e6babce9933de431f3c5af900ad3bb3a2761a8401d452c
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DEBUG: "False"
+      FLASK_APP: server.py
+    command: [gunicorn, --bind, "0.0.0.0:3333", --workers, "1", --timeout, "120", wsgi]
+    healthcheck:
+      test: [CMD-SHELL, "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:3333/hc/', timeout=10)\""]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 140s
+  server:
+    <<: *web-defaults
+    environment:
+      <<: *web-environment
+      OBICO_INITIAL_PASSWORD: "${APP_PASSWORD}"
+      OBICO_SITE_DOMAIN: "${DEVICE_DOMAIN_NAME:-umbrel.local}:8398"
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      ml_api:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        if [ ! -s /data/.django_secret_key ]; then
+          python -c 'import os, secrets; from pathlib import Path; p = Path("/data/.django_secret_key.tmp"); p.write_text(secrets.token_urlsafe(64)); os.replace(p, "/data/.django_secret_key")'
+        fi
+        export DJANGO_SECRET_KEY="$$(cat /data/.django_secret_key)"
+        python manage.py migrate --noinput
+        # The upstream seed account has a publicly documented password.
+        # Replace it before accepting any incoming connections; preserve custom passwords.
+        python manage.py shell -c '
+        import os
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.filter(email="root@example.com", is_superuser=True).first()
+        if user and user.check_password("supersecret"):
+            password = os.environ.get("OBICO_INITIAL_PASSWORD", "")
+            if len(password) < 12 or password == "supersecret":
+                raise RuntimeError("Umbrel did not supply a suitable app password")
+            user.set_password(password)
+            user.save(update_fields=["password"])
+        '
+        python manage.py site --add "$$OBICO_SITE_DOMAIN"
+        python manage.py resign_media_urls --once-per-key
+        python manage.py collectstatic -v 0 --noinput
+        exec daphne -b 0.0.0.0 -p 3334 config.routing:application
+    healthcheck:
+      test: [CMD-SHELL, "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:3334/hc/', timeout=10)\""]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 60s
+  tasks:
+    <<: *web-defaults
+    depends_on:
+      server:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        export DJANGO_SECRET_KEY="$$(cat /data/.django_secret_key)"
+        exec celery -A config worker --beat -l info -c 2 -Q realtime,celery --schedule=/data/celerybeat-schedule

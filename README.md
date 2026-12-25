@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, and **Forge Bridge** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, **Forge Bridge**, and **Obico** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -266,6 +266,12 @@ See the [setup and limits](cartercloud-ad5x-link/README.md),
 
 Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, enter your Klipper/Moonraker printer's LAN IPv4 address and follow the account pairing link in the logs. Supports the ZMOD-enabled AD5X through Moonraker. See the [setup and limitations](cartercloud-octoeverywhere/README.md).
 
+## Obico
+
+Install **Obico** on port **8398** for self-hosted print monitoring and CPU AI
+failure detection. Use the Umbrel app password for `root@example.com` and
+link an Obico-compatible printer agent. See [setup and limitations](cartercloud-obico/README.md).
+
 ## Ports
 
 | App | Umbrel launcher | Other host port |
@@ -278,6 +284,7 @@ Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, ent
 | Trident Studio | 8392 | None |
 | AD5X Link (beta) | 8393 | None |
 | OctoEverywhere | 8391 | None |
+| Obico | 8398 | None |
 | Umbrel Drive | 8390 (HTTPS) | None |
 | Umbrel Drive Preview | 8388 (HTTPS) | None |
 

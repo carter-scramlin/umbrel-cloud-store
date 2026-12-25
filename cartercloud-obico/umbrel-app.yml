@@ -1,0 +1,38 @@
+manifestVersion: 2.0
+id: cartercloud-obico
+storage:
+  dataRoot: data
+category: utilities
+name: Obico
+version: "2026.12.22"
+tagline: Self-hosted AI monitoring for 3D printers
+description: >-
+  Monitor Klipper or OctoPrint printers with Obico, including webcam monitoring,
+  AI print failure detection, remote control, notifications and print history.
+  The web server, background worker, Redis and CPU AI engine run on your Umbrel.
+
+
+  Sign in with root@example.com and the app password shown by Umbrel, then change
+  the password. Obico authenticates its own clients, so Umbrel login protection
+  is disabled for this app to allow the printer agent and native app to connect.
+  Use a trusted LAN or Tailscale, not direct internet exposure.
+
+
+  For a FlashForge AD5X, Z-Mod with Moonraker and a linked Obico for Klipper
+  agent is required; the stock FlashForge LAN protocol is not supported by
+  this package. IFS mapping and self-hosted online slicing are not verified.
+  Initial community package; live Umbrel installation has not been tested.
+releaseNotes: "Obico Server 2026.12.22 with upstream security fixes. Official multi-platform web and CPU AI images pinned by digest. Persistent SQLite database, uploads and secret key."
+developer: Obico
+website: https://www.obico.io/
+dependencies: []
+repo: https://github.com/TheSpaghettiDetective/obico-server
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+port: 8398
+gallery: []
+path: ""
+defaultUsername: root@example.com
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/TheSpaghettiDetective/obico-server/2026.12.22/website/static/img/favicon.png
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
