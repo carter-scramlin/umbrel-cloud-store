@@ -1,6 +1,6 @@
 # Obico for Umbrel with local JusPrin slicing
 
-**Experimental amd64 package, 0.1.0-beta.1.** Test in a separate Umbrel instance. This branch keeps the existing app ID, port 8398, SQLite path, media, site configuration, signing key and background workers. Do not install this alongside another copy with the same ID. No hardware or live Umbrel installation is certified.
+**Experimental amd64 package, 0.1.0-beta.2.** Test in a separate Umbrel instance. This branch keeps the existing app ID, port 8398, SQLite path, media, site configuration, signing key and background workers. Do not install this alongside another copy with the same ID. No hardware or live Umbrel installation is certified.
 
 ## Before installation
 

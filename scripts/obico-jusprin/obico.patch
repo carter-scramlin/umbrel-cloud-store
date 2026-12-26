@@ -558,11 +558,11 @@ index fb2d618..2e78649 100644
      path('accounts/signup/', web_views.SocialAccountAwareSignupView.as_view(), name="account_signup"),
 diff --git a/docs/local-slicing.md b/docs/local-slicing.md
 new file mode 100644
-index 0000000..c2a41a0
+index 0000000..bb5e1bb
 --- /dev/null
 +++ b/docs/local-slicing.md
 @@ -0,0 +1,47 @@
-+# Local slicing for Obico · 0.1.0-beta.1
++# Local slicing for Obico · 0.1.0-beta.2
 +
 +This experimental branch targets Linux amd64 and the stock FlashForge AD5X with a 0.4 mm nozzle. Keep both printer action switches off pending hardware validation. Treat model files as trusted input. The integration is for a private, single-administrator Obico instance.
 +
@@ -600,7 +600,7 @@ index 0000000..c2a41a0
 +
 +Stock discovery uses the pinned library, followed by a targeted serial query and authenticated /detail. Docker networks can limit discovery. Enter a private IPv4 address manually if needed. The adapter sends state and temperatures through /ws/dev/ and JPEG frames to Obico's existing snapshot API. The slice page refreshes JPEGs from a shared MJPEG reader. This is snapshot monitoring without WebRTC. State, error codes and loaded materials depend on the actual firmware. Automatic backup spool switching and dedicated runout handling remain unavailable.
 +
-+Prepare computes a minimum color-distance assignment across loaded slots of the requested material with distinct physical IDs. Manual overrides must be compatible. Confirm colors visually. A single-use review binds the owner, file digest, serial, overrides and leveling for two minutes. Sending reads the file again and checks live slot data. The library builds a .gcode multipart request with materialMappings. An ambiguous response blocks subsequent transfers until the operator checks the printer. Never assume a lost response means the transfer failed.
++Prepare computes a minimum color-distance assignment across loaded slots of the requested material with distinct physical IDs. Manual overrides must be compatible. Confirm any color substitutions explicitly before transfer. A single-use review binds the owner, file digest, serial, overrides and leveling for two minutes. Sending reads the file again and checks live slot data. The library builds a .gcode multipart request with materialMappings. An ambiguous response blocks subsequent transfers until the operator checks the printer. Never assume a lost response means the transfer failed.
 +
 +Both ENABLE_UPLOAD_ONLY and ENABLE_PRINTER_ACTIONS default to false. The first permits explicit uploads without starting. The second permits explicit starts, optional leveling and Obico pause/resume/cancel including automation. Leave both disabled for read-only checks. Do not enable controls on a production printer until protocol behavior, safety and actual physical spool assignments have been verified under supervision. No offline test establishes successful physical multicolor printing.
 +
@@ -611,7 +611,7 @@ index 0000000..c2a41a0
 +Run `python manage.py test app api --noinput` in a configured backend test environment with Redis. Run `npm ci && node --test` in flashforge and `python -m unittest -v test_engine` in the worker image. All printer tests use loopback fixtures. The store integration check uses a disposable Compose stack and does not pair a printer.
 diff --git a/flashforge/Dockerfile b/flashforge/Dockerfile
 new file mode 100644
-index 0000000..3e87968
+index 0000000..cccc0ed
 --- /dev/null
 +++ b/flashforge/Dockerfile
 @@ -0,0 +1,7 @@
@@ -619,9 +619,32 @@ index 0000000..3e87968
 +WORKDIR /app
 +COPY --chmod=0644 package*.json ./
 +RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
-+COPY --chmod=0644 *.js LICENSE.forge-bridge ./
++COPY --chmod=0644 *.js LICENSE.forge-bridge LICENSE.ff-api ./
 +USER 10002:0
 +CMD ["node","agent.js"]
+diff --git a/flashforge/LICENSE.ff-api b/flashforge/LICENSE.ff-api
+new file mode 100644
+index 0000000..0320843
+--- /dev/null
++++ b/flashforge/LICENSE.ff-api
+@@ -0,0 +1,17 @@
++@ghosttypes/ff-api 3.0.0
++https://gitlab.com/GhostTypes/ff-5mp-api-ts
++ISC License
++
++Copyright (c) GhostTypes
++
++Permission to use, copy, modify, and/or distribute this software for any
++purpose with or without fee is hereby granted, provided that the above
++copyright notice and this permission notice appear in all copies.
++
++THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 diff --git a/flashforge/LICENSE.forge-bridge b/flashforge/LICENSE.forge-bridge
 new file mode 100644
 index 0000000..88bc95b
@@ -3112,10 +3135,10 @@ index 69abf06..91a379e 100644
        loading: false,
 diff --git a/frontend/src/views/SlicingPage.vue b/frontend/src/views/SlicingPage.vue
 new file mode 100644
-index 0000000..61119df
+index 0000000..a24d560
 --- /dev/null
 +++ b/frontend/src/views/SlicingPage.vue
-@@ -0,0 +1,1032 @@
+@@ -0,0 +1,1063 @@
 +<template>
 +  <page-layout>
 +    <template #topBarLeft><strong>Slice a model</strong></template>
@@ -3430,10 +3453,29 @@ index 0000000..61119df
 +                      T{{ m.toolId }} <i :style="{ background: m.toolMaterialColor }"></i> → Slot
 +                      {{ m.slotId }} <i :style="{ background: m.slotMaterialColor }"></i>
 +                    </div>
-+                    <button v-if="review.actions" class="btn btn-primary" @click="send('START')">
++                    <div v-if="substitutions.length" class="alert alert-warning mt-2" role="alert">
++                      <b>Different filament color</b>
++                      <div v-for="m in substitutions" :key="m.toolId">
++                        T{{ m.toolId }} requests {{ m.toolMaterialColor }}. Slot {{ m.slotId }} has
++                        {{ m.slotMaterialColor }}.
++                      </div>
++                      <label
++                        ><input type="checkbox" v-model="acceptColors" /> Use these colors</label
++                      >
++                    </div>
++                    <button
++                      :disabled="!colorsReady"
++                      v-if="review.actions"
++                      class="btn btn-primary"
++                      @click="send('START')"
++                    >
 +                      Start print
 +                    </button>
-+                    <button v-if="review.transfers && !leveling" @click="send('UPLOAD ONLY')">
++                    <button
++                      :disabled="!colorsReady"
++                      v-if="review.transfers && !leveling"
++                      @click="send('UPLOAD ONLY')"
++                    >
 +                      Upload only
 +                    </button>
 +                    <p v-if="!review.actions">Physical starts disabled</p>
@@ -3455,6 +3497,7 @@ index 0000000..61119df
 +import { Plate } from '@src/lib/plate'
 +
 +const base = '/api/v1/slicing/'
++const emptySlots = () => ({ 0: null, 1: null, 2: null, 3: null })
 +const initial = () => ({
 +  objects: [],
 +  tools: [{ color: '#24a7a6', material: 'PLA' }],
@@ -3493,9 +3536,10 @@ index 0000000..61119df
 +    devices: [],
 +    host: '10.0.0.42',
 +    code: '',
-+    slots: {},
++    slots: emptySlots(),
 +    canNotify: window.isSecureContext && window.Notification?.permission === 'default',
 +    review: null,
++    acceptColors: false,
 +    nozzle: false,
 +    leveling: false,
 +    camera: false,
@@ -3532,6 +3576,14 @@ index 0000000..61119df
 +    },
 +  }),
 +  computed: {
++    substitutions() {
++      return (this.review?.mapping || []).filter(
++        (m) => m.toolMaterialColor.toUpperCase() !== m.slotMaterialColor.toUpperCase()
++      )
++    },
++    colorsReady() {
++      return !this.substitutions.length || this.acceptColors
++    },
 +    current() {
 +      return this.objects[this.index]
 +    },
@@ -3846,7 +3898,7 @@ index 0000000..61119df
 +        const { data } = await api.post(base + 'jobs/', request)
 +        this.job = { ...data, request }
 +        this.review = null
-+        this.slots = {}
++        this.slots = emptySlots()
 +        this.layers = 0
 +        this.listen()
 +      })
@@ -3908,7 +3960,7 @@ index 0000000..61119df
 +      await this.fetchModels(j.request.objects)
 +      this.job = j
 +      this.review = null
-+      this.slots = {}
++      this.slots = emptySlots()
 +      this.layers = 0
 +      if (j.request.draft) this.restore(JSON.stringify(j.request.draft))
 +      this.renderPlate()
@@ -3938,12 +3990,14 @@ index 0000000..61119df
 +    prepare() {
 +      return this.guard(async () => {
 +        this.review = null
++        this.acceptColors = false
 +        this.review = (
 +          await api.post(base + 'jobs/' + this.job.id + '/prepare/', this.payload())
 +        ).data
 +      })
 +    },
 +    send(confirm) {
++      if (!this.colorsReady || !this.review) return
 +      if (
 +        !window.confirm(
 +          confirm === 'START'

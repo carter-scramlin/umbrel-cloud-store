@@ -1,5 +1,5 @@
 x-web-defaults: &web-defaults
-  image: ghcr.io/carter-scramlin/obico-web:0.1.0-beta.1
+  image: ghcr.io/carter-scramlin/obico-web:0.1.0-beta.2
   init: true
   restart: unless-stopped
   working_dir: /app
@@ -128,7 +128,7 @@ services:
         exec celery -A config worker --beat -l info -c 2 -Q realtime,celery --schedule=/data/celerybeat-schedule
 
   slicing:
-    image: ghcr.io/carter-scramlin/obico-jusprin:0.1.0-beta.1
+    image: ghcr.io/carter-scramlin/obico-jusprin:0.1.0-beta.2
     user: "10001:0"
     init: true
     restart: unless-stopped
@@ -151,7 +151,7 @@ services:
       timeout: 5s
       retries: 4
   flashforge:
-    image: ghcr.io/carter-scramlin/obico-flashforge:0.1.0-beta.1
+    image: ghcr.io/carter-scramlin/obico-flashforge:0.1.0-beta.2
     user: "10002:0"
     restart: unless-stopped
     init: true

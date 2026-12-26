@@ -2,7 +2,7 @@
 # Reconstruct the server from the pinned official source plus the release patch.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-version=0.1.0-beta.1
+version=0.1.0-beta.2
 base=3c9c9d331dce33638d64bd024de84fb7119f0a1d
 dest=${1:?Pass a new output directory}
 test ! -e "$dest" || { echo "Output path already exists" >&2; exit 1; }
