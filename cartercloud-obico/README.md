@@ -17,19 +17,12 @@ own authentication is required because the printer agent and phone app cannot
 use Umbrel's login cookie. Keep the service on your trusted LAN/Tailscale; do
 not expose its plain HTTP port directly to the internet.
 
-## FlashForge AD5X
+## Choose an edition
 
-The server supports linked Klipper/Moonraker agents rather than the stock
-AD5X LAN protocol. With Z-Mod enabled, verify Moonraker is reachable from a
-trusted device at the printer address (for example `10.0.0.42:7125`). Follow
-the [Obico Klipper setup guide](https://www.obico.io/docs/user-guides/klipper-setup/)
-to link an Obico agent to your own server. Use your Umbrel LAN IP and port
-8398 as the server URL if the printer cannot resolve `umbrel.local`.
-If you run the agent separately from the printer, see the
-[upstream container guide](https://github.com/TheSpaghettiDetective/moonraker-obico/blob/master/run_as_container.md)
-and set its Moonraker host to the printer's LAN IP. This package does not
-install or modify software on your printer and does not include a pre-linked
-agent. AD5X-specific camera, control and IFS support need live testing.
+This app uses official Obico images and connects to existing OctoPrint or
+Moonraker agents. For a stock AD5X and experimental local slicing, install
+[Obico + JusPrin](../cartercloud-obico-jusprin/README.md) on port 8399
+separately. Printer links, histories and passwords are independent.
 
 If externally generated links use the wrong host, configure the site's
 domain at `/admin/sites/site/` using the address and port that your clients
@@ -46,12 +39,19 @@ pinned by manifest digest. The CPU AI engine avoids requiring a GPU.
 Release and Redis images were checked for Linux amd64 and arm64 manifests.
 Do not manually upgrade only part of the stack; use future store updates.
 
-This is the self-hosted Obico Server, not an Obico Cloud subscription. No
-cloud online-slicer or AD5X IFS integration is promised. Keep PancakeSlicer
-or OrcaSlicer for slicing and multicolor prints.
+## Dashboard unavailable
 
-## Verification
-
-Manifest structure, Compose YAML, app ID, unique store port, upstream startup
-commands and image registry manifests were checked. A Docker engine and the
-live Umbrel were not available for a runtime smoke test.
+1. Back up the stopped app and use **Update** in Carter Cloud. Reinstalling
+   can delete the database. The packaging revision keeps the same Obico
+   image version, app identifier, data path and port.
+2. Allow a few minutes for migrations and preparation of static files. Try
+   http://umbrel.local:8398/accounts/login/ or the Umbrel IP with the same port and path.
+   If it responds, retry the dashboard and check the address used by your
+   browser or reverse proxy.
+3. Inspect the app logs in Umbrel if it keeps restarting. The server needs
+   writable storage and its own Redis service. An ML service failure can
+   interrupt detection even when the dashboard is available. Check the
+   ML logs before relying on monitoring.
+4. Check Umbrel's per-app authentication override if the mobile client is
+   redirected to the Umbrel sign-in page. Obico requires its own login.
+   Never post app passwords, tokens or the signing key with diagnostic logs.

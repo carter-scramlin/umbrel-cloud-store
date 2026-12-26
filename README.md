@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, **Forge Bridge**, and **Obico** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, **Forge Bridge**, **Obico**, and **Obico + JusPrin** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -268,9 +268,20 @@ Install **OctoEverywhere** from Carter Cloud on port **8391**. Open the app, ent
 
 ## Obico
 
-Install **Obico** on port **8398** for self-hosted print monitoring and CPU AI
-failure detection. Use the Umbrel app password for `root@example.com` and
-link an Obico-compatible printer agent. See [setup and limitations](cartercloud-obico/README.md).
+Choose either edition in Carter Cloud or install both. Each has its own
+app password, printer links, sessions, history and storage. Back up the
+stopped app before any update. Keep both ports on a trusted network.
+
+- [Obico](cartercloud-obico/README.md) on port **8398** uses the official
+  server and CPU AI images. Update this listing in place to keep an existing
+  installation.
+- [Obico + JusPrin](cartercloud-obico-jusprin/README.md) on port **8399**
+  adds local CPU slicing and an experimental stock AD5X LAN adapter on amd64.
+  It starts with physical transfers and printer controls disabled.
+
+Use `root@example.com` with the password shown for the chosen app on first
+login. Both installations run their own AI service, so budget extra RAM if
+running them together.
 
 ## Ports
 
@@ -285,6 +296,7 @@ link an Obico-compatible printer agent. See [setup and limitations](cartercloud-
 | AD5X Link (beta) | 8393 | None |
 | OctoEverywhere | 8391 | None |
 | Obico | 8398 | None |
+| Obico + JusPrin | 8399 | None |
 | Umbrel Drive | 8390 (HTTPS) | None |
 | Umbrel Drive Preview | 8388 (HTTPS) | None |
 

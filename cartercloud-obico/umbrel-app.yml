@@ -22,9 +22,10 @@ description: >-
   and experimental FlashForge AD5X LAN support, install Obico + JusPrin
   separately. Each app has its own account database and data directory.
 releaseNotes: >-
-  Carter Cloud packaging update for Obico Server 2026.12.22. Corrects the
-  Umbrel gateway setting, isolates internal services and allows the dashboard
-  to open while the CPU AI model starts. Keeps existing data and credentials.
+  Carter Cloud packaging update for Obico Server 2026.12.22. Fixes login
+  by IP or VPN address, corrects the Umbrel gateway setting and isolates
+  internal services. The dashboard can open while the CPU AI model starts.
+  Existing data and credentials are preserved.
 developer: Obico
 website: https://www.obico.io/
 dependencies: []
