@@ -1,0 +1,40 @@
+manifestVersion: 2.0
+id: cartercloud-obico-jusprin
+storage:
+  dataRoot: data
+category: utilities
+name: Obico + JusPrin
+version: "0.1.0-beta.3"
+tagline: Slice locally and preview AD5X filament mapping
+description: >-
+  This experimental edition adds a local JusPrin 2 slicer and FlashForge AD5X
+  LAN adapter to Obico. Import STL, STEP and 3MF models, arrange a plate and
+  review layers, filament estimates and IFS assignments. Requires an Intel or
+  AMD 64-bit Umbrel. No GPU or external slicing account is required.
+
+
+  This is a separate installation with its own password, printers and data.
+  Sign in as root@example.com with the password shown for this app and change
+  your password in Django admin. Obico handles authentication. Use a trusted
+  LAN or Tailscale and keep the service off the public internet.
+
+
+  The AD5X profile uses a 0.4 mm nozzle and textured PEI plate. Printer tests
+  used a simulator. Physical transfers and controls are disabled by default.
+  Use the original Obico app for the unmodified upstream server.
+releaseNotes: >-
+  First separate Carter Cloud installation. Includes the beta 3 slice worker,
+  explicit color review and a separate browser session from standard Obico.
+developer: Carter Cloud and Obico
+website: https://www.obico.io/
+dependencies: []
+repo: https://github.com/carter-scramlin/umbrel-cloud-store/releases/tag/obico-jusprin-v0.1.0-beta.3
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+port: 8399
+gallery: []
+path: ""
+defaultUsername: root@example.com
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/TheSpaghettiDetective/obico-server/2026.12.22/website/static/img/favicon.png
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store

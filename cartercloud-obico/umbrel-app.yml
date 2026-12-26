@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: utilities
 name: Obico
-version: "2026.12.22"
+version: "2026.12.22-1"
 tagline: Self-hosted AI monitoring for 3D printers
 description: >-
   Monitor Klipper or OctoPrint printers with Obico, including webcam monitoring,
@@ -18,11 +18,13 @@ description: >-
   Use a trusted LAN or Tailscale, not direct internet exposure.
 
 
-  For a FlashForge AD5X, Z-Mod with Moonraker and a linked Obico for Klipper
-  agent is required; the stock FlashForge LAN protocol is not supported by
-  this package. IFS mapping and self-hosted online slicing are not verified.
-  Initial community package; live Umbrel installation has not been tested.
-releaseNotes: "Obico Server 2026.12.22 with upstream security fixes. Official multi-platform web and CPU AI images pinned by digest. Persistent SQLite database, uploads and secret key."
+  This edition uses the official unmodified Obico images. For local slicing
+  and experimental FlashForge AD5X LAN support, install Obico + JusPrin
+  separately. Each app has its own account database and data directory.
+releaseNotes: >-
+  Carter Cloud packaging update for Obico Server 2026.12.22. Corrects the
+  Umbrel gateway setting, isolates internal services and allows the dashboard
+  to open while the CPU AI model starts. Keeps existing data and credentials.
 developer: Obico
 website: https://www.obico.io/
 dependencies: []

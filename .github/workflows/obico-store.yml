@@ -1,0 +1,22 @@
+name: Test Carter Cloud Obico editions
+on:
+  push:
+    branches: [feature/obico-store-editions, main]
+    paths: ['cartercloud-obico/**', 'cartercloud-obico-jusprin/**', 'scripts/test-obico-store.py', '.github/workflows/obico-store.yml']
+  pull_request:
+    paths: ['cartercloud-obico/**', 'cartercloud-obico-jusprin/**', 'scripts/test-obico-store.py', '.github/workflows/obico-store.yml']
+permissions:
+  contents: read
+jobs:
+  side-by-side:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test startup, sign-in, service routing and persistence
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install PyYAML==6.0.3
+          "$RUNNER_TEMP/venv/bin/python" -u scripts/test-obico-store.py --runtime
