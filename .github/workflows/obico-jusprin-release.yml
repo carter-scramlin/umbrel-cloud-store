@@ -1,0 +1,59 @@
+name: Package qualified Obico release
+on:
+  push:
+    branches: [feature/obico-jusprin]
+    paths:
+      - releases/obico-jusprin/release.json
+      - .github/workflows/obico-jusprin-release.yml
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'carter-scramlin/umbrel-cloud-store'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require successful image workflow at the exact release commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          config=releases/obico-jusprin/release.json
+          version=$(jq -r .version "$config")
+          target=$(jq -r .commit "$config")
+          run=$(jq -r .run "$config")
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          [[ $target =~ ^[a-f0-9]{40}$ && $run =~ ^[0-9]+$ ]]
+          git merge-base --is-ancestor "$target" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg target "$target" '.head_sha == $target and .path == ".github/workflows/obico-jusprin.yml" and .event == "push" and .head_branch == "feature/obico-jusprin"'
+          gh run watch "$run" --exit-status --interval 20
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TARGET=$target" >> "$GITHUB_ENV"
+      - name: Build archives from the qualified tree
+        run: |
+          set -euo pipefail
+          mkdir output
+          cp releases/obico-jusprin/{*.md,*.png} output/
+          git archive -o "output/umbrel-obico-$VERSION.zip" "$TARGET" cartercloud-obico scripts/obico-jusprin .github/workflows/obico-jusprin.yml LICENSE umbrel-app-store.yml
+          git worktree add --detach "$RUNNER_TEMP/qualified" "$TARGET"
+          bash "$RUNNER_TEMP/qualified/scripts/obico-jusprin/build.sh" "$RUNNER_TEMP/source" --source-only
+          tree=$(git -C "$RUNNER_TEMP/source" write-tree)
+          git -C "$RUNNER_TEMP/source" archive --format=zip --prefix=obico-server/ -o "$PWD/output/obico-server-$VERSION.zip" "$tree"
+          cd output
+          for f in *.zip; do unzip -tq "$f"; done
+          sha256sum *.zip *.md *.png > SHA256SUMS
+      - name: Attach to the existing draft without publishing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="obico-jusprin-v$VERSION"
+          gh release view "$tag" --json isDraft,isPrerelease,targetCommitish | jq -e --arg target "$TARGET" '.isDraft and .isPrerelease and .targetCommitish == $target'
+          gh release upload "$tag" output/*
