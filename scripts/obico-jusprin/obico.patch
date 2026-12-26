@@ -1,0 +1,4816 @@
+diff --git a/.dockerignore b/.dockerignore
+index 5ca1cd9..7e9cd50 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -2,3 +2,8 @@ npm_modules/
+ __pycache__
+ .git
+ backend/static_build/
++
++**/node_modules
++**/.django_secret_key
++**/*.sqlite3
++**/.env
+diff --git a/.github/workflows/jusprin-ad5x.yml b/.github/workflows/jusprin-ad5x.yml
+new file mode 100644
+index 0000000..05de793
+--- /dev/null
++++ b/.github/workflows/jusprin-ad5x.yml
+@@ -0,0 +1,30 @@
++name: Test local slicing and AD5X
++on:
++  pull_request:
++    paths: ['slicing/**','flashforge/**','backend/app/slicing/**','frontend/**','Dockerfile.jusprin']
++  push:
++    branches: [feature/jusprin-ad5x]
++  workflow_dispatch: {}
++permissions:
++  contents: read
++jobs:
++  test:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 25
++    services:
++      redis:
++        image: redis:7.2-alpine
++        ports: ['6379:6379']
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - run: |
++          docker build -t worker slicing
++          docker run --rm --network none --cap-drop ALL --read-only --tmpfs /tmp:mode=1777 worker python -m unittest -v test_engine
++      - run: |
++          docker build -t agent flashforge
++          docker run --rm --network none --cap-drop ALL --read-only --tmpfs /tmp:mode=1777 agent node --test
++      - run: |
++          docker build -f Dockerfile.jusprin -t web .
++          docker run --rm --network host -e REDIS_URL=redis://127.0.0.1:6379 -e DATABASE_URL=sqlite:////tmp/test.db -e WEBPACK_LOADER_ENABLED=False web python manage.py test app api --noinput
+diff --git a/Dockerfile.jusprin b/Dockerfile.jusprin
+new file mode 100644
+index 0000000..ac85798
+--- /dev/null
++++ b/Dockerfile.jusprin
+@@ -0,0 +1,11 @@
++FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS ui
++WORKDIR /ui
++COPY frontend/package*.json ./
++COPY frontend/patches patches
++RUN npm ci --legacy-peer-deps --no-audit --no-fund
++COPY frontend/ ./
++ENV NODE_OPTIONS=--openssl-legacy-provider
++RUN npm run build
++FROM ghcr.io/thespaghettidetective/obico-web:2026.12.22@sha256:c18ea8e9f82312b903193d4cea67c8970954c7e7a08e9c8b34fb47af6a97d9c4
++COPY backend/ /app/
++COPY --from=ui /ui/builds/frontend /frontend/builds/frontend
+diff --git a/backend/api/urls.py b/backend/api/urls.py
+index eb49882..ffee51c 100644
+--- a/backend/api/urls.py
++++ b/backend/api/urls.py
+@@ -1,3 +1,4 @@
++from app.slicing.views import api as slicing_api
+ from django.urls import path, include
+ from rest_framework.routers import DefaultRouter
+ 
+@@ -43,6 +44,10 @@ router.register(r'first_layer_inspection_images', viewsets.FirstLayerInspectionI
+ router.register(r'octo/g_code_files', octoprint_views.GCodeFileView, 'AgentGCodeFile')
+ 
+ urlpatterns = [
++    path('v1/slicing/<str:action>/', slicing_api),
++    path('v1/slicing/jobs/<str:key>/<str:action>/', slicing_api),
++    path('v1/slicing/jobs/<str:key>/', slicing_api, {'action': 'jobs'}),
++    path('v1/slicing/projects/<str:key>/model/', slicing_api, {'action': 'model'}),
+     path('v1/', include(router.urls)),
+     path('v1/octo/pic/', octoprint_views.OctoPrintPicView.as_view()),
+     path('v1/octo/ping/', octoprint_views.OctoPrinterView.as_view()),  # For compatibility with plugin < 1.5.0
+diff --git a/backend/api/ws_routing.py b/backend/api/ws_routing.py
+index 0677047..68af336 100644
+--- a/backend/api/ws_routing.py
++++ b/backend/api/ws_routing.py
+@@ -1,8 +1,10 @@
++from app.slicing.views import JobUpdates
+ from django.urls import path, re_path
+ 
+ from . import consumers
+ 
+ websocket_urlpatterns = [
++    path('ws/slicing/<str:key>/', JobUpdates.as_asgi()),
+     path('ws/dev/', consumers.OctoPrintConsumer.as_asgi()),
+     path('ws/web/<str:printer_id>/', consumers.WebConsumer.as_asgi()),
+     path('ws/janus/<str:printer_id>/', consumers.JanusWebConsumer.as_asgi()),
+diff --git a/backend/app/context_processors.py b/backend/app/context_processors.py
+index 5df1d8e..cc381cc 100644
+--- a/backend/app/context_processors.py
++++ b/backend/app/context_processors.py
+@@ -1,3 +1,4 @@
++import os
+ import re
+ import logging
+ from django.utils import translation
+@@ -30,6 +31,7 @@ def additional_context_export(request):
+     return {
+         'page_context': {
+             'app_platform': platform,
++            'slicing': bool(os.getenv('SLICE_ROOT')),
+             'app_supports_passkeys': bool(RE_TSD_APP_PASSKEYS.match(app_identity)),
+             'syndicate': syndicate_settings,
+             'language': language,
+diff --git a/backend/app/slicing/__init__.py b/backend/app/slicing/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/backend/app/slicing/tests.py b/backend/app/slicing/tests.py
+new file mode 100644
+index 0000000..8951da7
+--- /dev/null
++++ b/backend/app/slicing/tests.py
+@@ -0,0 +1,86 @@
++import os
++import tempfile
++from pathlib import Path
++from unittest.mock import patch
++
++from django.core.files.uploadedfile import SimpleUploadedFile
++from django.test import Client, TestCase
++
++from app.models import User
++
++from .views import write
++
++
++class AccessTests(TestCase):
++    base = "/api/v1/slicing/"
++
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        settings = patch.dict(os.environ, {"SLICE_ROOT": tmp.name})
++        settings.start()
++        self.addCleanup(settings.stop)
++        self.user = User.objects.create(email="slice-test@example.test")
++        self.client.force_login(self.user)
++
++    def test_owner_only(self):
++        resp = self.client.post(
++            self.base + "projects/",
++            {"file": SimpleUploadedFile("cube.stl", b"example")},
++        )
++        self.assertEqual(resp.status_code, 200)
++        key = resp.json()["id"]
++        path = self.root / str(self.user.pk) / "projects" / key
++        write(path / "state.json", {"state": "done"})
++        (path / "view.stl").write_bytes(b"mesh")
++
++        def submit():
++            return self.client.post(
++                self.base + "jobs/",
++                {"objects": [{"project": key}]},
++                content_type="application/json",
++            )
++
++        job = submit().json()["id"]
++        self.assertEqual(
++            self.client.post(
++                self.base + "jobs/" + job + "/cancel/",
++                {},
++                content_type="application/json",
++            ).status_code,
++            200,
++        )
++        self.client.force_login(User.objects.create(email="different@example.test"))
++        self.assertFalse(self.client.get(self.base + "projects/").json()["items"])
++        self.assertEqual(
++            self.client.get(self.base + "projects/" + key + "/model/").status_code, 404
++        )
++        self.assertEqual(
++            self.client.get(self.base + "jobs/" + job + "/").status_code, 404
++        )
++        self.assertEqual(submit().status_code, 404)
++
++    def test_limits_and_auth(self):
++        self.assertEqual(
++            self.client.post(
++                self.base + "projects/",
++                {"file": SimpleUploadedFile("unsafe.gcode", b"file")},
++            ).status_code,
++            400,
++        )
++        self.assertEqual(
++            self.client.post(
++                self.base + "connect/", {}, content_type="application/json"
++            ).status_code,
++            400,
++        )
++        c = Client(enforce_csrf_checks=True)
++        c.force_login(self.user)
++        self.assertEqual(
++            c.post(
++                self.base + "jobs/", {}, content_type="application/json"
++            ).status_code,
++            403,
++        )
++        self.assertEqual(Client().get(self.base + "profiles/").status_code, 302)
+diff --git a/backend/app/slicing/views.py b/backend/app/slicing/views.py
+new file mode 100644
+index 0000000..125d7c1
+--- /dev/null
++++ b/backend/app/slicing/views.py
+@@ -0,0 +1,311 @@
++"""Local projects are user-scoped immutable directories, outside MEDIA_ROOT."""
++
++import asyncio
++import http.client
++import ipaddress
++import json
++import os
++import re
++import secrets
++import shutil
++import socket
++import time
++import uuid
++from pathlib import Path
++from urllib.parse import urlsplit
++
++from channels.generic.websocket import AsyncJsonWebsocketConsumer
++from django.contrib.auth.decorators import login_required
++from django.http import FileResponse, Http404, HttpResponse, JsonResponse
++from django.shortcuts import render
++from django.views.decorators.csrf import csrf_protect
++from django.views.decorators.http import require_http_methods
++
++from app.models import Printer
++
++
++def root(user):
++    if not os.getenv("SLICE_ROOT"):
++        raise Http404
++    return Path(os.environ["SLICE_ROOT"]) / str(user.pk)
++
++
++def read(path):
++    return json.loads(path.read_text())
++
++
++def write(path, data):
++    temp = path.with_name(uuid.uuid4().hex + ".tmp")
++    temp.write_text(json.dumps(data, allow_nan=False))
++    temp.replace(path)
++
++
++def item(user, kind, key):
++    if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
++        raise Http404
++    path = root(user) / kind / key
++    if not (path / "request.json").is_file():
++        raise Http404
++    return path
++
++
++def status(path):
++    state = path / "state.json"
++    result = read(state) if state.exists() else {"state": "queued"}
++    return dict(id=path.name, **result)
++
++
++def library(user, kind):
++    records = sorted(
++        (root(user) / kind).glob("*/request.json"),
++        key=lambda p: p.stat().st_mtime,
++        reverse=True,
++    )
++    return [dict(status(p.parent), request=read(p)) for p in records[:100]]
++
++
++def enqueue(user, kind, data, upload=None):
++    base = root(user)
++    if sum(1 for _ in base.glob("*/*/ready")) >= 10:
++        raise ValueError("Queue is full. Wait for another job to finish.")
++    if shutil.disk_usage(base.parent).free < 1024**3:
++        raise ValueError("Less than 1 GiB free. Free up space before slicing.")
++    path = base / kind / uuid.uuid4().hex
++    path.mkdir(parents=True)
++    # The web and worker containers share a private group on this volume.
++    # The printer agent mounts it read-only.
++    for d in (base, path.parent, path):
++        d.chmod(0o770)
++    try:
++        if upload:
++            src = path / ("source" + Path(upload.name).suffix.lower())
++            with src.open("xb") as out:
++                for chunk in upload.chunks():
++                    out.write(chunk)
++            src.chmod(0o640)
++        write(path / "request.json", data)
++        (path / "request.json").chmod(0o640)
++        (path / "ready").touch()
++    except Exception:
++        shutil.rmtree(path)
++        raise
++    return status(path)
++
++
++@login_required
++def page(request):
++    root(request.user)
++    return render(request, "slicing.html")
++
++
++def agent(action, body=None):
++    # Private socket, shared only by the web process and native LAN agent.
++    conn = http.client.HTTPConnection(
++        "localhost", timeout=80 if action == "print" else 14
++    )
++    try:
++        conn.sock = socket.socket(socket.AF_UNIX)
++        conn.sock.settimeout(conn.timeout)
++        conn.sock.connect(os.path.join(os.getenv("AD5X_ROOT", "/agent"), "agent.sock"))
++        conn.request(
++            "POST",
++            "/" + action,
++            json.dumps(body or {}),
++            {"Content-Type": "application/json"},
++        )
++        response = conn.getresponse()
++        raw = response.read()
++        if response.status != 200:
++            raise ValueError(json.loads(raw)["error"])
++        if action == "camera":
++            return HttpResponse(
++                raw, content_type="image/jpeg", headers={"Cache-Control": "no-store"}
++            )
++        return json.loads(raw)
++    except (OSError, http.client.HTTPException) as exc:
++        raise ValueError(
++            "Printer agent unavailable. Check the connection before retrying."
++        ) from exc
++    finally:
++        conn.close()
++
++
++def device(user):
++    if not user.is_superuser:
++        return None
++    return Printer.objects.filter(user=user, agent_name="flashforge-ad5x").first()
++
++
++def connect(user, data):
++    if not user.is_superuser:
++        raise ValueError("Only the server administrator can pair a printer.")
++    host = ipaddress.IPv4Address(data["host"])
++    if not any(
++        host in ipaddress.ip_network(s)
++        for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
++    ):
++        raise ValueError("Use a private LAN address")
++    if not re.fullmatch(r"[a-zA-Z0-9_-]{4,64}", data["code"]):
++        raise ValueError("Check LAN access code")
++    printer = device(user)
++    if not printer and Printer.objects.filter(agent_name="flashforge-ad5x").exists():
++        raise ValueError("A different administrator owns this AD5X.")
++    token = printer.auth_token if printer else secrets.token_hex(32)
++    result = agent("connect", {"host": str(host), "code": data["code"], "token": token})
++    if not printer:
++        printer = Printer.objects.create(
++            user=user,
++            auth_token=token,
++            name="FlashForge AD5X",
++            agent_name="flashforge-ad5x",
++        )
++    return dict(result, printer=printer.pk)
++
++
++def routes(request, action, key):
++    user = request.user
++    base = root(user)
++    printer = device(user)
++    post = request.method == "POST"
++    if action == "projects" and post and not key:
++        upload = request.FILES.get("file")
++        if (
++            not upload
++            or not 0 < upload.size <= 100 * 1024**2
++            or Path(upload.name).suffix.lower() not in (".stl", ".step", ".stp", ".3mf")
++        ):
++            raise ValueError("Choose an STL, STEP or 3MF up to 100 MiB.")
++        return enqueue(user, "projects", {"name": upload.name}, upload)
++    if post:
++        if len(request.body) > 65536:
++            raise ValueError("Request too large")
++        data = json.loads(request.body or "{}")
++        if not isinstance(data, dict):
++            raise ValueError("Invalid request")
++    if not key:
++        if not post and action in ("projects", "jobs"):
++            return {"items": library(user, action)}
++        if not post and action == "profiles":
++            hb = base.parent / "heartbeat"
++            return {
++                "printer": printer.pk if printer else None,
++                "admin": user.is_superuser,
++                "machine": "Flashforge AD5X 0.4 nozzle",
++                "quality": ["0.16", "0.20", "0.24"],
++                "materials": ["PLA", "PETG", "ABS", "ASA"],
++                "healthy": hb.exists() and time.time() - hb.stat().st_mtime < 30,
++            }
++        if post and action == "resolve" and printer and user.is_superuser:
++            return agent(
++                "resolve", {"confirm": data["confirm"], "token": printer.auth_token}
++            )
++        if post and action == "connect":
++            return connect(user, data)
++        if post and action == "discover" and user.is_superuser:
++            return agent("discover")
++        if not post and action in ("ifs", "camera") and printer:
++            return agent(action, {"token": printer.auth_token})
++        if post and action == "jobs":
++            objects = data["objects"]
++            if not isinstance(objects, list) or not 1 <= len(objects) <= 64:
++                raise ValueError("Choose objects to slice")
++            for obj in objects:
++                if status(item(user, "projects", obj["project"]))["state"] != "done":
++                    raise ValueError("Wait for import to complete")
++            return enqueue(user, "jobs", data)
++        raise Http404
++    if action == "model" and not post:
++        project = item(user, "projects", key)
++        if status(project)["state"] != "done":
++            raise Http404
++        src = project / "source.3mf"
++        return FileResponse(
++            (src if src.exists() else project / "view.stl").open("rb"),
++            as_attachment=True,
++        )
++    path = item(user, "jobs", key)
++    state = status(path)
++    if not post and action == "jobs":
++        return state
++    if post and action == "cancel" and state["state"] in ("queued", "running"):
++        (path / "cancel").touch()
++        return {"state": "cancelling"}
++    if state["state"] != "done" or (path / "cancel").exists():
++        raise ValueError("Slice is not available")
++    if not post and action in ("preview", "project"):
++        name = "print.gcode" if action == "preview" else "project.3mf"
++        return FileResponse((path / name).open("rb"), as_attachment=True, filename=name)
++    if post and printer and action in ("prepare", "print"):
++        if data["printer"] != printer.pk or data.get("nozzle") != "0.4":
++            raise ValueError("Confirm AD5X with a 0.4 mm nozzle")
++        return agent(
++            action,
++            {
++                "owner": user.pk,
++                "token": printer.auth_token,
++                "job": key,
++                "digest": state["sha256"],
++                "tools": state["tools"],
++                "slots": data.get("slots", {}),
++                "leveling": data.get("leveling") is True,
++                "ticket": data.get("ticket"),
++                "confirm": data.get("confirm"),
++            },
++        )
++    raise Http404
++
++
++@login_required
++@require_http_methods(["GET", "POST"])
++@csrf_protect
++def api(request, action, key=None):
++    try:
++        result = routes(request, action, key)
++        return (
++            result
++            if isinstance(result, (HttpResponse, FileResponse))
++            else JsonResponse(result)
++        )
++    except (KeyError, TypeError, ValueError, IndexError) as exc:
++        return JsonResponse(
++            {
++                "error": str(exc)
++                if type(exc) == ValueError
++                else "Check the input fields."
++            },
++            status=400,
++        )
++
++
++class JobUpdates(AsyncJsonWebsocketConsumer):
++    async def connect(self):
++        user = self.scope["user"]
++        headers = dict(self.scope["headers"])
++        origin = urlsplit(headers.get(b"origin", b"").decode())
++        if origin.netloc.lower() != headers.get(
++            b"host", b""
++        ).decode().lower() or origin.scheme not in ("http", "https"):
++            return await self.close()
++        if not user.is_authenticated:
++            return await self.close()
++        try:
++            path = item(user, "jobs", self.scope["url_route"]["kwargs"]["key"])
++        except Http404:
++            return await self.close()
++        await self.accept()
++        self.task = asyncio.create_task(self.watch(path))
++
++    async def watch(self, path):
++        last = None
++        while True:
++            state = await asyncio.to_thread(status, path)
++            if state != last:
++                await self.send_json(state)
++                last = state
++            if state["state"] not in ("running", "queued"):
++                return await self.close()
++            await asyncio.sleep(0.75)
++
++    async def disconnect(self, code):
++        if hasattr(self, "task"):
++            self.task.cancel()
+diff --git a/backend/app/templates/slicing.html b/backend/app/templates/slicing.html
+new file mode 100644
+index 0000000..1b4b21f
+--- /dev/null
++++ b/backend/app/templates/slicing.html
+@@ -0,0 +1,2 @@
++{% extends "vue_layout.html" %}
++{% block vue_content %}<slicing-page></slicing-page>{% endblock %}
+diff --git a/backend/app/urls.py b/backend/app/urls.py
+index fb2d618..2e78649 100644
+--- a/backend/app/urls.py
++++ b/backend/app/urls.py
+@@ -3,6 +3,7 @@ from django.urls import path, re_path, include
+ from django.views.generic.base import RedirectView
+ 
+ from .views import web_views
++from app.slicing import views as slicing
+ from .views import mobile_views
+ 
+ from .views import tunnelv2_views
+@@ -10,6 +11,7 @@ from .views import tunnelv2_views
+ from config import settings
+ 
+ urlpatterns = [
++    path('slicing/', slicing.page),
+     path('', web_views.index, name='index'),
+     path('accounts/login/', web_views.SocialAccountAwareLoginView.as_view(), name="account_login"),
+     path('accounts/signup/', web_views.SocialAccountAwareSignupView.as_view(), name="account_signup"),
+diff --git a/docs/local-slicing.md b/docs/local-slicing.md
+new file mode 100644
+index 0000000..c2a41a0
+--- /dev/null
++++ b/docs/local-slicing.md
+@@ -0,0 +1,47 @@
++# Local slicing for Obico · 0.1.0-beta.1
++
++This experimental branch targets Linux amd64 and the stock FlashForge AD5X with a 0.4 mm nozzle. Keep both printer action switches off pending hardware validation. Treat model files as trusted input. The integration is for a private, single-administrator Obico instance.
++
++## Upstreams and licensing
++
++| Source | Default branch | Use |
++| --- | --- | --- |
++| [Obico Server](https://github.com/TheSpaghettiDetective/obico-server/tree/3c9c9d331dce33638d64bd024de84fb7119f0a1d) | release | AGPL-3.0. Based on 2026.12.22. Reuses sessions, UI layout, printer WebSocket, snapshot ingestion, local ML and existing workers. |
++| [JusPrin](https://github.com/TheSpaghettiDetective/JusPrin/tree/6b44b9dc4263dbde47d0411dfb1d5f9dfd59e454) | main | AGPL-3.0. Release jusprin/v2.1.4. The Linux AppImage includes an Orca-derived executable reporting 2.5.0. Its SHA-256 is checked in slicing/Dockerfile. |
++| [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) | main | AGPL-3.0. Flashforge.cpp and PrintHostDialogs.cpp provided the protocol and IFS mapping reference. |
++| [PancakeSlicer](https://github.com/ZimengXiong/PancakeSlicer) | main | AGPL-3.0. No fallback engine needed. |
++| [Kiln Orca](https://github.com/kilnos-labs/kiln-orca) | main | GPL-3.0. Redirect from djvalic. Moonraker integration excluded. |
++| TheSpaghettiDetective/obico-mobile-app | inaccessible | GitHub returned 404. No mobile source was redistributed or rebuilt. |
++
++Obico's existing JusPrin backend covers client authentication and assistant functions. Its online slicing client code did not provide an executable local job service. This branch runs the official CLI directly. It needs no OAuth application, AI chat API key or online slicing account. When distributing these changes, retain the root AGPL license and offer corresponding source to network users. The Slice page links to the source patch, base and build instructions. Update this link for derivatives. Distribute the exact matching JusPrin source and build instructions alongside binary releases.
++
++The LAN adapter reuses camera, state and printer code from [Carter Cloud Forge Bridge](https://github.com/carter-scramlin/umbrel-cloud-store/tree/b8d2bb81d39bbb6d15a9c92dde57dba1d2578461/cartercloud-forge-bridge/hooks/runtime) under the included MIT notice in flashforge/LICENSE.forge-bridge. It uses @ghosttypes/ff-api 3.0.0 (ISC) for LAN parsing, controls and multipart transfer and ws (MIT) for Obico. Keep their notices with distributions.
++
++## Components
++
++- Build the server with `docker build -f Dockerfile.jusprin -t obico-local .`. The pinned upstream web image gets the matching backend and rebuilt Vue assets. Without SLICE_ROOT the navigation stays hidden and the endpoints are unavailable.
++- Build `docker build -t local-jusprin slicing`. This worker runs without network, Django secrets or LAN credentials. The web server creates a private request directory under SLICE_ROOT per owner, then publishes a ready marker. A file lock prevents concurrent consumption. Status writes are atomic, cancellation terminates the process group and an incomplete job can resume by recomputing after a restart. Jobs time out after 30 minutes of slicing. The shared filesystem must support POSIX permissions, named pipes, atomic rename, locks and Unix sockets. Use a local disk.
++- Build `docker build -t local-ad5x flashforge`. AD5X_ROOT on web and /agent on the adapter share a private Unix socket. A single administrator owns the pairing. Credentials are encrypted with a key derived from AGENT_SECRET. Preserve that secret across restarts. Network access to the printer uses the stock unencrypted LAN protocol. Isolate the LAN and protect remote access with a VPN.
++- See the [Umbrel package](https://github.com/carter-scramlin/umbrel-cloud-store/tree/feature/obico-jusprin/cartercloud-obico) for volume ownership, health checks, deployment and recovery. The agent reads slices from a read-only mount. Do not share either volume via public media storage.
++
++## Scope
++
++Open **Slice** or **G-Codes → Slice a model**. Upload STL, STEP/STP or editable 3MF, up to 100 MiB. The local library and job list each display the newest 100 entries. They persist on disk until removed offline. Monitor storage. Server requests are refused below 1 GiB free. Start with SLICE_CONCURRENCY=1. The worker accepts 1–8. Native geometry processing can consume substantial memory. Set container resource limits appropriate for the server.
++
++Move, rotate, duplicate, scale and arrange STL and STEP meshes. STEP uses Open Cascade tessellation before JusPrin. A 3MF is opened alone with its plate and assignment metadata. Its preview is read-only. Project scripts and unsupported process settings are excluded. Verify object assignments, per-tool materials and displayed settings before reslicing. Only a subset of project settings round-trips. This release does not support brush painting, arbitrary printer presets or automatic material substitution. Use the downloaded 3MF for detailed inspection. The layer viewer handles linear, relative-extrusion toolpaths and limits preview size. The engine supplies time and mass estimates.
++
++Jobs continue on the server after the tab closes. Reopen Saved slices for results. Completion notices require an open tab and browser support for notifications in a secure context. The existing mobile WebView may expose the link on the G-Codes page. Browser emulation does not verify Android file selection, downloads, notifications or rendering. There is no native sharing integration or APK. Model site links open the providers' own pages. Direct catalogue import is unavailable.
++
++## Printer checks
++
++Stock discovery uses the pinned library, followed by a targeted serial query and authenticated /detail. Docker networks can limit discovery. Enter a private IPv4 address manually if needed. The adapter sends state and temperatures through /ws/dev/ and JPEG frames to Obico's existing snapshot API. The slice page refreshes JPEGs from a shared MJPEG reader. This is snapshot monitoring without WebRTC. State, error codes and loaded materials depend on the actual firmware. Automatic backup spool switching and dedicated runout handling remain unavailable.
++
++Prepare computes a minimum color-distance assignment across loaded slots of the requested material with distinct physical IDs. Manual overrides must be compatible. Confirm colors visually. A single-use review binds the owner, file digest, serial, overrides and leveling for two minutes. Sending reads the file again and checks live slot data. The library builds a .gcode multipart request with materialMappings. An ambiguous response blocks subsequent transfers until the operator checks the printer. Never assume a lost response means the transfer failed.
++
++Both ENABLE_UPLOAD_ONLY and ENABLE_PRINTER_ACTIONS default to false. The first permits explicit uploads without starting. The second permits explicit starts, optional leveling and Obico pause/resume/cancel including automation. Leave both disabled for read-only checks. Do not enable controls on a production printer until protocol behavior, safety and actual physical spool assignments have been verified under supervision. No offline test establishes successful physical multicolor printing.
++
++## Maintain and test
++
++Keep upstream/release as the base. Fetch release tags, create a new test branch and rebase the feature commits there. Resolve profile, protocol and frontend differences before updating the image pins and version. Regenerate the store patch with `git diff --binary BASE HEAD` and the tree check with `git rev-parse HEAD^{tree}`. Review generated changes and run both workflows before promoting a release. Keep LAN-specific changes separate from a possible upstream proposal for the optional slicing API and Vue page.
++
++Run `python manage.py test app api --noinput` in a configured backend test environment with Redis. Run `npm ci && node --test` in flashforge and `python -m unittest -v test_engine` in the worker image. All printer tests use loopback fixtures. The store integration check uses a disposable Compose stack and does not pair a printer.
+diff --git a/flashforge/Dockerfile b/flashforge/Dockerfile
+new file mode 100644
+index 0000000..3e87968
+--- /dev/null
++++ b/flashforge/Dockerfile
+@@ -0,0 +1,7 @@
++FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
++WORKDIR /app
++COPY --chmod=0644 package*.json ./
++RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
++COPY --chmod=0644 *.js LICENSE.forge-bridge ./
++USER 10002:0
++CMD ["node","agent.js"]
+diff --git a/flashforge/LICENSE.forge-bridge b/flashforge/LICENSE.forge-bridge
+new file mode 100644
+index 0000000..88bc95b
+--- /dev/null
++++ b/flashforge/LICENSE.forge-bridge
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 Carter Cloud Community
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/flashforge/agent.js b/flashforge/agent.js
+new file mode 100644
+index 0000000..a1385b8
+--- /dev/null
++++ b/flashforge/agent.js
+@@ -0,0 +1,320 @@
++import { createServer } from "node:http";
++import { createHash, randomUUID } from "node:crypto";
++import { readFile, rm, stat, chmod } from "node:fs/promises";
++import { setTimeout as sleep } from "node:timers/promises";
++import WebSocket from "ws";
++import ff from "@ghosttypes/ff-api";
++import { Printer, check } from "./printer.js";
++import { discover, storage, privateAddress } from "./state.js";
++import { assign } from "./mapping.js";
++
++const root = process.env.AD5X_ROOT || "/agent";
++const queue = process.env.SLICE_ROOT || "/queue";
++const server = process.env.OBICO_URL || "http://server:3334";
++const actions = process.env.ENABLE_PRINTER_ACTIONS === "true";
++const transfers = process.env.ENABLE_UPLOAD_ONLY === "true";
++check(process.env.AGENT_SECRET?.length >= 12, "Missing private agent key");
++const store = storage(root, process.env.AGENT_SECRET);
++const hash = (b) => createHash("sha256").update(b).digest("hex");
++let printer,
++  ws,
++  review,
++  busy = false,
++  latest;
++function bind({ host, code, serial }) {
++  printer = new Printer(serial, code, host);
++  review = latest = null;
++  ws?.terminate();
++}
++if (store.get().printer) bind(store.get().printer);
++
++async function dispatch(b) {
++  const prior = review;
++  review = null;
++  check(
++    prior && prior.ticket === b.ticket && prior.until > Date.now(),
++    "Review expired. Prepare again."
++  );
++  const start = b.confirm === "START";
++  check(
++    start ? actions : b.confirm === "UPLOAD ONLY" && transfers && !b.leveling,
++    "Printer action disabled"
++  );
++  check(
++    prior.key ===
++      JSON.stringify([
++        b.owner,
++        b.job,
++        b.digest,
++        b.leveling,
++        printer.serial,
++        b.slots,
++      ]),
++    "Selections changed"
++  );
++  check(
++    !store.get().uncertain,
++    "Check the previous transfer at the printer before sending another job."
++  );
++  const file = queue + "/" + b.owner + "/jobs/" + b.job + "/print.gcode";
++  check((await stat(file)).size < 256 * 1024 ** 2, "File too large");
++  const bytes = await readFile(file);
++  check(hash(bytes) === b.digest, "Slice changed");
++  store.save({ uncertain: b.job });
++  await printer.send(
++    b.job,
++    bytes,
++    prior.tools,
++    prior.mapping,
++    b.leveling,
++    start
++  );
++  store.save({ uncertain: null });
++  return { accepted: true, start };
++}
++
++async function route(action, b) {
++  if (action === "discover") {
++    const devices = await new ff.PrinterDiscovery().discover({ timeout: 4000 });
++    return {
++      devices: devices
++        .filter((d) => d.model === "ad5x" && privateAddress(d.ipAddress))
++        .map((d) => d.ipAddress),
++    };
++  }
++  if (action === "connect") {
++    const serial = await discover(b.host);
++    const p = new Printer(serial, b.code, b.host);
++    await p.read();
++    check(
++      !store.get().printer || store.get().printer.serial === serial,
++      "Different AD5X detected"
++    );
++    const config = { ...b, serial };
++    store.save({ printer: config });
++    bind(config);
++    return { connected: true };
++  }
++  check(printer, "Connect an AD5X first.");
++  check(
++    b.token && store.get().printer.token === b.token,
++    "Pairing has changed. Reconnect the AD5X."
++  );
++  if (action === "camera") return printer.camera();
++  if (action === "ifs")
++    return {
++      ...(await printer.read()),
++      actions,
++      transfers,
++      uncertain: !!store.get().uncertain,
++    };
++  if (action === "resolve") {
++    check(
++      b.confirm === "CHECKED" &&
++        store.get().uncertain &&
++        (await printer.read()).state === "Ready",
++      "Check printer first"
++    );
++    store.save({ uncertain: null });
++    return { resolved: true };
++  }
++  check(
++    Number.isSafeInteger(b.owner) && /^[a-f0-9]{32}$/.test(b.job),
++    "Invalid job"
++  );
++  if (action === "print") return dispatch(b);
++  check(action === "prepare", "Unknown action");
++  const s = await printer.read();
++  check(
++    s.state === "Ready" && !s.error && !s.changing && !store.get().uncertain,
++    "Check printer state and clear the plate first."
++  );
++  check(
++    !s.nozzleSize || s.nozzleSize === 0.4,
++    "Nozzle does not match the AD5X profile."
++  );
++  const { tools, mapping } = assign(b.tools, s.slots, b.slots);
++  const ticket = randomUUID();
++  review = {
++    tools,
++    mapping,
++    ticket,
++    until: Date.now() + 120000,
++    key: JSON.stringify([
++      b.owner,
++      b.job,
++      b.digest,
++      b.leveling,
++      printer.serial,
++      b.slots,
++    ]),
++  };
++  return { ticket, mapping, actions, transfers };
++}
++
++const sock = root + "/agent.sock";
++await rm(sock, { force: true });
++createServer(async (req, res) => {
++  const action = req.url.slice(1);
++  const lock = ["connect", "print", "prepare", "resolve"].includes(action);
++  let acquired = false;
++  try {
++    if (lock) {
++      check(!busy, "Printer busy");
++      busy = acquired = true;
++    }
++    let data = "";
++    for await (const chunk of req) {
++      data += chunk;
++      check(data.length <= 65536, "Request too large");
++    }
++    const result = await route(action, JSON.parse(data));
++    res.end(Buffer.isBuffer(result) ? result : JSON.stringify(result));
++  } catch (e) {
++    res.writeHead(409);
++    res.end(
++      JSON.stringify({
++        error:
++          e instanceof RangeError
++            ? e.message
++            : "AD5X unavailable or command unconfirmed. Check the printer.",
++      })
++    );
++  } finally {
++    if (acquired) busy = false;
++  }
++}).listen(sock, () => chmod(sock, 0o660));
++
++function telemetry(s) {
++  const active =
++    ["Heating", "Printing", "Pausing", "Paused"].includes(s.state) && !!s.name;
++  const now = Math.floor(Date.now() / 1000);
++  let current = store.get().current;
++  if (active && (!current || current.name !== s.name)) {
++    current = { name: s.name, ts: now };
++    store.save({ current });
++  }
++  const terminal =
++    current && ["Completed", "Ready", "Cancelled"].includes(s.state);
++  const event = terminal
++    ? s.state === "Cancelled"
++      ? "PrintCancelled"
++      : "PrintDone"
++    : latest?.state !== s.state && s.state === "Paused"
++    ? "PrintPaused"
++    : latest?.state === "Paused" && s.state === "Printing"
++    ? "PrintResumed"
++    : null;
++  latest = s;
++  const temp = (actual, target) => ({ actual, target, offset: 0 });
++  const message = {
++    current_print_ts: current?.ts || -1,
++    settings: {
++      agent: { name: "flashforge-ad5x", version: "0.1.0" },
++      webcams: [
++        {
++          is_primary_camera: true,
++          name: "AD5X",
++          streamRatio: "16:9",
++          stream_mode: "snapshot",
++        },
++      ],
++    },
++    status: {
++      _ts: now,
++      state: {
++        text: s.state,
++        error: s.error,
++        flags: {
++          operational: true,
++          printing: !!active && s.state !== "Paused",
++          paused: s.state === "Paused",
++          pausing: s.state === "Pausing",
++          ready: s.state === "Ready",
++          error: !!s.error,
++          closedOrError: !!s.error,
++        },
++      },
++      temperatures: {
++        bed: temp(s.bed, s.bedTarget),
++        tool0: temp(s.nozzle, s.target),
++      },
++      job: { file: { name: s.name || current?.name, origin: "local" } },
++      progress: {
++        completion: s.progress,
++        printTimeLeft: s.minutes * 60,
++        printTime: current ? now - current.ts : 0,
++      },
++      currentLayer: s.layer,
++      totalLayers: s.layers,
++    },
++  };
++  if (event) message.event = { event_type: event };
++  if (terminal) store.save({ current: null });
++  return message;
++}
++async function snapshot(p, token) {
++  const form = new FormData();
++  form.set(
++    "pic",
++    new Blob([await p.camera()], { type: "image/jpeg" }),
++    "frame.jpg"
++  );
++  const res = await fetch(server + "/api/v1/octo/pic/", {
++    method: "POST",
++    body: form,
++    redirect: "error",
++    headers: { Authorization: "Token " + token },
++    signal: AbortSignal.timeout(10000),
++  });
++  if (!res.ok) throw Error("Snapshot rejected");
++}
++let nextPic = 0;
++async function run() {
++  while (true) {
++    try {
++      if (printer) {
++        const p = printer,
++          token = store.get().printer.token;
++        const status = await p.read();
++        if (p !== printer) continue;
++        if (!ws || ws.readyState === WebSocket.CLOSED) {
++          const socket = (ws = new WebSocket(
++            server.replace(/^http/, "ws") + "/ws/dev/",
++            {
++              headers: { authorization: "bearer " + token },
++              handshakeTimeout: 8000,
++            }
++          ));
++          socket.on("error", () => socket.terminate());
++          socket.on("message", async (data, binary) => {
++            if (binary || !actions || socket !== ws || busy) return;
++            try {
++              for (const { cmd } of JSON.parse(data).commands || []) {
++                if (["pause", "resume", "cancel"].includes(cmd))
++                  await p.control(cmd, latest?.name);
++              }
++            } catch {
++              console.warn("Printer control unconfirmed");
++            }
++          });
++        }
++        if (ws.readyState === WebSocket.OPEN) {
++          ws.send(JSON.stringify(telemetry(status)));
++          if (Date.now() >= nextPic && status.camera) {
++            nextPic = Date.now() + 6000;
++            snapshot(p, token).catch(() =>
++              console.warn("Camera snapshot unavailable")
++            );
++          }
++        }
++      }
++    } catch {
++      ws?.terminate();
++      console.warn("AD5X offline. Retrying.");
++      await sleep(4000);
++    }
++    await sleep(2000);
++  }
++}
++run();
+diff --git a/flashforge/agent.test.js b/flashforge/agent.test.js
+new file mode 100644
+index 0000000..cfb7463
+--- /dev/null
++++ b/flashforge/agent.test.js
+@@ -0,0 +1,148 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { createServer, request } from "node:http";
++import { once } from "node:events";
++import { spawn } from "node:child_process";
++import { mkdtemp, rm, readFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { WebSocketServer } from "ws";
++import { storage } from "./state.js";
++import { Camera } from "./camera.js";
++
++test("two viewers share one stream and receive a split JPEG frame", async () => {
++  let calls = 0;
++  const cam = new Camera("127.0.0.1", async () => {
++    calls++;
++    return {
++      ok: true,
++      body: [
++        Buffer.from([99, 255]),
++        Buffer.from([216, 42, 255]),
++        Buffer.from([217]),
++      ],
++    };
++  });
++  const frames = await Promise.all([cam.frame(), cam.frame()]);
++  clearTimeout(cam.idle);
++  assert.equal(calls, 1);
++  for (const frame of frames)
++    assert.deepEqual([...frame], [255, 216, 42, 255, 217]);
++});
++
++test(
++  "private socket, pairing persistence, telemetry, confirmation and disabled actions",
++  { timeout: 18000 },
++  async (t) => {
++    const root = await mkdtemp(tmpdir() + "/agent-");
++    t.after(() => rm(root, { recursive: true, force: true }));
++    const token = "test-printer-token",
++      secret = "local-testing-only";
++    storage(root, secret).save({
++      printer: { host: "127.0.0.1", serial: "MOCK1", code: "dummycode", token },
++    });
++    assert.ok(
++      !(await readFile(root + "/configuration.v1")).includes("dummycode")
++    );
++    const uploads = [];
++    let errorCode = "0";
++    const printer = createServer((req, res) => {
++      res.setHeader("Content-Type", "application/json");
++      if (req.url === "/detail")
++        return res.end(
++          JSON.stringify({
++            code: 0,
++            message: "Success",
++            detail: {
++              pid: "0026",
++              status: "ready",
++              rightTemp: 33,
++              platTemp: 25,
++              errorCode,
++              matlStationInfo: {
++                slotCnt: 1,
++                slotInfos: [
++                  {
++                    slotId: 3,
++                    hasFilament: 1,
++                    materialName: "PLA",
++                    materialColor: "#00FF00",
++                  },
++                ],
++              },
++            },
++          })
++        );
++      uploads.push(req.url);
++      res.writeHead(503);
++      res.end();
++    });
++    printer.listen(8898, "127.0.0.1");
++    await once(printer, "listening");
++    t.after(() => {
++      printer.closeAllConnections();
++      printer.close();
++    });
++    const monitor = new WebSocketServer({ port: 0, host: "127.0.0.1" });
++    await once(monitor, "listening");
++    t.after(() => {
++      for (const c of monitor.clients) c.terminate();
++      monitor.close();
++    });
++    const connected = once(monitor, "connection");
++    const child = spawn(process.execPath, ["agent.js"], {
++      env: {
++        AGENT_SECRET: secret,
++        AD5X_ROOT: root,
++        SLICE_ROOT: root,
++        OBICO_URL: "http://127.0.0.1:" + monitor.address().port,
++      },
++      stdio: "inherit",
++    });
++    t.after(() => child.kill());
++    const [client, req] = await connected;
++    assert.equal(req.url, "/ws/dev/");
++    assert.equal(req.headers.authorization, "bearer " + token);
++    const [data] = await once(client, "message");
++    assert.equal(JSON.parse(data).status.temperatures.tool0.actual, 33);
++    function call(path, body = {}) {
++      return new Promise((resolve, reject) => {
++        const r = request(
++          {
++            socketPath: root + "/agent.sock",
++            path: "/" + path,
++            method: "POST",
++          },
++          (res) => {
++            let data = "";
++            res.on("data", (b) => (data += b));
++            res.on("end", () => resolve(JSON.parse(data)));
++          }
++        );
++        r.on("error", reject);
++        r.end(JSON.stringify({ token, ...body }));
++      });
++    }
++    assert.match((await call("ifs", { token: "wrong" })).error, /Pairing/);
++    const s = await call("ifs");
++    assert.equal(s.actions, false);
++    assert.equal(s.transfers, false);
++    const job = "a".repeat(32);
++    const input = {
++      job,
++      owner: 1,
++      slots: {},
++      tools: [{ toolId: 0, color: "#00FF00", material: "PLA" }],
++    };
++    const review = await call("prepare", input);
++    assert.equal(review.mapping[0].slotId, 3);
++    const b = { ...input, ticket: review.ticket, confirm: "START" };
++    assert.match((await call("print", b)).error, /disabled/);
++    assert.match((await call("print", b)).error, /expired/);
++    errorCode = "123";
++    assert.match((await call("prepare", input)).error, /Check printer/);
++    assert.deepEqual(uploads, []);
++    printer.close();
++    printer.closeAllConnections();
++    assert.match((await call("ifs")).error, /offline/);
++  }
++);
+diff --git a/flashforge/camera.js b/flashforge/camera.js
+new file mode 100644
+index 0000000..d351b49
+--- /dev/null
++++ b/flashforge/camera.js
+@@ -0,0 +1,101 @@
++// One upstream stream per printer. An outstanding frame request counts as a viewer,
++// even on a slow first frame. Idle time starts only after the last viewer is served.
++const start = Buffer.from([255, 216]),
++  end = Buffer.from([255, 217]);
++export class Camera {
++  constructor(host, open = fetch) {
++    this.url = "http://" + host + ":8080/?action=";
++    this.open = open;
++    this.waiting = new Set();
++    this.backoff = 2000;
++    this.retryAt = 0;
++  }
++  idleAfterResponse() {
++    clearTimeout(this.idle);
++    if (!this.waiting.size)
++      this.idle = setTimeout(
++        () => this.stream?.abort(),
++        this.recording ? 20000 : 4200
++      );
++  }
++  async frame() {
++    const now = Date.now();
++    if (now < this.retryAt)
++      throw new RangeError(
++        "Printer camera offline. Retrying in " +
++          Math.ceil((this.retryAt - now) / 1000) +
++          "s."
++      );
++    clearTimeout(this.idle);
++    if (this.latest && now - this.updated < 700) {
++      this.idleAfterResponse();
++      return this.latest;
++    }
++    return new Promise((resolve, reject) => {
++      const finish = (bytes) => {
++        clearTimeout(timeout);
++        this.waiting.delete(finish);
++        this.idleAfterResponse();
++        if (bytes) resolve(bytes);
++        else
++          reject(
++            new RangeError(
++              "No frames from AD5X. Check the camera at the printer."
++            )
++          );
++      };
++      const timeout = setTimeout(() => finish(), 9600);
++      this.waiting.add(finish);
++      if (!this.stream) this.pump();
++    });
++  }
++  async pump() {
++    for (const mode of ["stream", "snapshot"]) {
++      const controller = (this.stream = new AbortController());
++      const deadline = setTimeout(
++        () => controller.abort(),
++        mode === "stream" ? 6000 : 3000
++      );
++      let buffer = Buffer.alloc(0);
++      try {
++        const res = await this.open(this.url + mode, {
++          redirect: "error",
++          signal: controller.signal,
++        });
++        if (!res.ok) throw Error();
++        for await (const chunk of res.body) {
++          buffer = Buffer.concat([buffer, chunk]);
++          if (buffer.length > 2097152) throw Error();
++          while (true) {
++            const a = buffer.indexOf(start);
++            if (a < 0) {
++              buffer = buffer.subarray(-1);
++              break;
++            }
++            const b = buffer.indexOf(end, a + 2);
++            if (b < 0) break;
++            this.latest = buffer.subarray(a, b + 2);
++            this.updated = Date.now();
++            this.backoff = 2000;
++            deadline.refresh();
++            for (const f of this.waiting) f(this.latest);
++            buffer = buffer.subarray(b + 2);
++          }
++        }
++      } catch {
++        /* Retry a stalled stream as a single snapshot. */
++      } finally {
++        clearTimeout(deadline);
++        controller.abort();
++      }
++      if (!this.waiting.size) break;
++    }
++    this.stream = null;
++    if (this.waiting.size) {
++      this.latest = null;
++      this.retryAt = Date.now() + this.backoff;
++      this.backoff = Math.min(30000, this.backoff * 2);
++      for (const f of this.waiting) f();
++    }
++  }
++}
+diff --git a/flashforge/mapping.js b/flashforge/mapping.js
+new file mode 100644
+index 0000000..c18a110
+--- /dev/null
++++ b/flashforge/mapping.js
+@@ -0,0 +1,52 @@
++import { check, mappings } from "./printer.js";
++
++function distance(a, b) {
++  return [1, 3, 5].reduce(
++    (sum, i) =>
++      sum +
++      (parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) ** 2,
++    0
++  );
++}
++
++// Exhaust all permutations of up to four loaded physical slots. A greedy match
++// could consume the only exact match available to the next logical tool.
++export function assign(tools, slots, overrides = {}) {
++  check(tools.length > 0 && tools.length <= 4, "Invalid tool count");
++  check(
++    new Set(slots.map((s) => s.id)).size === slots.length,
++    "Ambiguous IFS slot IDs"
++  );
++  let best,
++    min = Infinity;
++  function search(selected, total) {
++    if (total >= min) return;
++    if (selected.length === tools.length) {
++      best = selected;
++      min = total;
++      return;
++    }
++    const t = tools[selected.length];
++    for (const s of slots) {
++      if (
++        !s.present ||
++        !s.material ||
++        !/^#[\da-f]{6}$/i.test(s.color) ||
++        s.material.toUpperCase() !== t.material.toUpperCase() ||
++        selected.some((x) => x.slot === s.id) ||
++        (overrides[t.toolId] != null && overrides[t.toolId] !== s.id)
++      )
++        continue;
++      search(
++        [...selected, { ...t, slot: s.id }],
++        total + distance(t.color, s.color)
++      );
++    }
++  }
++  search([], 0);
++  check(
++    best,
++    "Load a compatible spool for each material and choose distinct slots."
++  );
++  return { tools: best, mapping: mappings(best, slots) };
++}
+diff --git a/flashforge/mapping.test.js b/flashforge/mapping.test.js
+new file mode 100644
+index 0000000..b23fc54
+--- /dev/null
++++ b/flashforge/mapping.test.js
+@@ -0,0 +1,92 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { createServer } from "node:http";
++import { once } from "node:events";
++import { assign } from "./mapping.js";
++import { Printer } from "./printer.js";
++
++const tools = [
++  { toolId: 0, color: "#FF0000", material: "PLA" },
++  { toolId: 2, color: "#0000FF", material: "PLA" },
++];
++const slots = [
++  { id: 3, color: "#0000FE", material: "PLA", present: true },
++  { id: 1, color: "#999999", material: "PETG", present: true },
++  { id: 4, color: "#FFFFFF", material: "PLA", present: false },
++  { id: 2, color: "#FA0000", material: "PLA", present: true },
++];
++test("sparse tools, dynamic IDs, distinct spools and manual override", () => {
++  assert.deepEqual(
++    assign(tools, slots).mapping.map((m) => [m.toolId, m.slotId]),
++    [
++      [0, 2],
++      [2, 3],
++    ]
++  );
++  assert.deepEqual(
++    assign(tools, slots, { 0: 3 }).mapping.map((m) => m.slotId),
++    [3, 2]
++  );
++  for (const overrides of [{ 0: 1 }, { 0: 4 }, { 0: 2, 2: 2 }, { 2: 19 }])
++    assert.throws(() => assign(tools, slots, overrides));
++  assert.throws(() => assign(tools, slots.slice(1)));
++  assert.throws(() => assign(tools, [...slots, slots[0]]));
++});
++test("stock LAN HTTP request is upload-only and a stale review prevents transmission", async (t) => {
++  const uploads = [];
++  const slotInfos = slots.map((s) => ({
++    slotId: s.id,
++    hasFilament: Number(s.present),
++    materialName: s.material,
++    materialColor: s.color,
++  }));
++  const stub = createServer(async (req, res) => {
++    const chunks = [];
++    for await (const chunk of req) chunks.push(chunk);
++    res.setHeader("content-type", "application/json");
++    if (req.url === "/detail")
++      return res.end(
++        JSON.stringify({
++          code: 0,
++          message: "Success",
++          detail: {
++            pid: "0026",
++            status: "ready",
++            rightTemp: 31,
++            platTemp: 24,
++            matlStationInfo: { slotCnt: 4, slotInfos },
++          },
++        })
++      );
++    assert.equal(req.url, "/uploadGcode");
++    uploads.push({ headers: req.headers, body: Buffer.concat(chunks) });
++    res.end(JSON.stringify({ code: 0, message: "Success" }));
++  });
++  stub.listen(0, "127.0.0.1");
++  await once(stub, "listening");
++  t.after(() => {
++    stub.closeAllConnections();
++    stub.close();
++  });
++  const p = new Printer("TEST", "mock", "127.0.0.1", stub.address().port);
++  const s = await p.read();
++  assert.equal(s.nozzle, 31);
++  const chosen = assign(tools, s.slots);
++  const data = Buffer.from("T0\nT2\n");
++  await p.send("dryrun", data, chosen.tools, chosen.mapping, false);
++  const { headers, body } = uploads[0];
++  assert.equal(headers.printnow, "false");
++  assert.equal(headers.levelingbeforeprint, "false");
++  assert.equal(headers.usematlstation, "true");
++  assert.equal(headers.gcodetoolcnt, "2");
++  assert.deepEqual(
++    JSON.parse(Buffer.from(headers.materialmappings, "base64")),
++    chosen.mapping
++  );
++  assert(body.includes(data));
++  slotInfos[0].hasFilament = 0;
++  await assert.rejects(
++    p.send("dryrun", data, chosen.tools, chosen.mapping, false)
++  );
++  assert.equal(uploads.length, 1);
++});
+diff --git a/flashforge/package-lock.json b/flashforge/package-lock.json
+new file mode 100644
+index 0000000..0c04573
+--- /dev/null
++++ b/flashforge/package-lock.json
+@@ -0,0 +1,366 @@
++{
++  "name": "obico-flashforge",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "obico-flashforge",
++      "dependencies": {
++        "@ghosttypes/ff-api": "3.0.0",
++        "ws": "8.18.3"
++      }
++    },
++    "node_modules/@ghosttypes/ff-api": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmjs.org/@ghosttypes/ff-api/-/ff-api-3.0.0.tgz",
++      "integrity": "sha512-8BBjORNartdnOOJF6BiDS56/Z6r3EhmohHPXYH9GMpEGnom2itufWoaqHaMCa45Qb3cSvuZxb8VvavjUkOC2RA==",
++      "license": "ISC",
++      "dependencies": {
++        "axios": "^1.8.4",
++        "form-data": "^4.0.0"
++      }
++    },
++    "node_modules/agent-base": {
++      "version": "6.0.2",
++      "resolved": "https://registry.npmjs.org/agent-base/-/agent-base-6.0.2.tgz",
++      "integrity": "sha512-RZNwNclF7+MS/8bDg70amg32dyeZGZxiDuQmZxKLAlQjr3jGyLx+4Kkk58UO7D2QdgFIQCovuSuZESne6RG6XQ==",
++      "license": "MIT",
++      "dependencies": {
++        "debug": "4"
++      },
++      "engines": {
++        "node": ">= 6.0.0"
++      }
++    },
++    "node_modules/asynckit": {
++      "version": "0.4.0",
++      "resolved": "https://registry.npmjs.org/asynckit/-/asynckit-0.4.0.tgz",
++      "integrity": "sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==",
++      "license": "MIT"
++    },
++    "node_modules/axios": {
++      "version": "1.23.0",
++      "resolved": "https://registry.npmjs.org/axios/-/axios-1.23.0.tgz",
++      "integrity": "sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==",
++      "license": "MIT",
++      "dependencies": {
++        "follow-redirects": "^1.16.2",
++        "form-data": "^4.0.6",
++        "https-proxy-agent": "^5.0.1"
++      }
++    },
++    "node_modules/call-bind-apply-helpers": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz",
++      "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/combined-stream": {
++      "version": "1.0.8",
++      "resolved": "https://registry.npmjs.org/combined-stream/-/combined-stream-1.0.8.tgz",
++      "integrity": "sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==",
++      "license": "MIT",
++      "dependencies": {
++        "delayed-stream": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/debug": {
++      "version": "4.4.3",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
++      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/delayed-stream": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/delayed-stream/-/delayed-stream-1.0.0.tgz",
++      "integrity": "sha512-ZySD7Nf91aLB0RxL4KGrKHBXl7Eds1DAmEdcoVawXnLD7SDhpNgtuII2aAkg7a7QS41jxPSZ17p4VdGnMHk3MQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.4.0"
++      }
++    },
++    "node_modules/dunder-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
++      "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "gopd": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-define-property": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz",
++      "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-errors": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz",
++      "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-object-atoms": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz",
++      "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-set-tostringtag": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/es-set-tostringtag/-/es-set-tostringtag-2.1.0.tgz",
++      "integrity": "sha512-j6vWzfrGVfyXxge+O0x5sh6cvxAog0a/4Rdd2K36zCMV5eJ+/+tOAngRO8cODMNWbVRdVlmGZQL2YS3yR8bIUA==",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.6",
++        "has-tostringtag": "^1.0.2",
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/follow-redirects": {
++      "version": "1.16.3",
++      "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.3.tgz",
++      "integrity": "sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==",
++      "funding": [
++        {
++          "type": "individual",
++          "url": "https://github.com/sponsors/RubenVerborgh"
++        }
++      ],
++      "license": "MIT",
++      "engines": {
++        "node": ">=4.0"
++      },
++      "peerDependenciesMeta": {
++        "debug": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/form-data": {
++      "version": "4.0.7",
++      "resolved": "https://registry.npmjs.org/form-data/-/form-data-4.0.7.tgz",
++      "integrity": "sha512-ih1mhUKO67ZUiadFzRnVmvt++G5h/Cvz2+NBUrxB9ll8z89J3sTnvxRWFXPNttCUE0+XYUnWm8zrBx2xJ89J5g==",
++      "license": "MIT",
++      "dependencies": {
++        "asynckit": "^0.4.0",
++        "combined-stream": "^1.0.8",
++        "es-set-tostringtag": "^2.1.0",
++        "hasown": "^2.0.4",
++        "mime-types": "^2.1.35"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
++    "node_modules/function-bind": {
++      "version": "1.1.2",
++      "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
++      "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-intrinsic": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz",
++      "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "es-define-property": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.1.1",
++        "function-bind": "^1.1.2",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "hasown": "^2.0.2",
++        "math-intrinsics": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-proto": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz",
++      "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/gopd": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz",
++      "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-symbols": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz",
++      "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-tostringtag": {
++      "version": "1.0.2",
++      "resolved": "https://registry.npmjs.org/has-tostringtag/-/has-tostringtag-1.0.2.tgz",
++      "integrity": "sha512-NqADB8VjPFLM2V0VvHUewwwsw0ZWBaIdgo+ieHtK3hasLz4qeCRjYcqfB6AQrBggRKppKF8L52/VqdVsO47Dlw==",
++      "license": "MIT",
++      "dependencies": {
++        "has-symbols": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/hasown": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz",
++      "integrity": "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==",
++      "license": "MIT",
++      "dependencies": {
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/https-proxy-agent": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-5.0.1.tgz",
++      "integrity": "sha512-dFcAjpTQFgoLMzC2VwU+C/CbS7uRL0lWmxDITmqm7C+7F0Odmj6s9l6alZc6AELXhrnggM2CeWSXHGOdX2YtwA==",
++      "license": "MIT",
++      "dependencies": {
++        "agent-base": "6",
++        "debug": "4"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
++    "node_modules/math-intrinsics": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz",
++      "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/mime-db": {
++      "version": "1.52.0",
++      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz",
++      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime-types": {
++      "version": "2.1.35",
++      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz",
++      "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
++      "license": "MIT",
++      "dependencies": {
++        "mime-db": "1.52.0"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "license": "MIT"
++    },
++    "node_modules/ws": {
++      "version": "8.18.3",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.18.3.tgz",
++      "integrity": "sha512-PEIGCY5tSlUt50cqyMXfCzX+oOPqN0vuGqWzbcJ2xvnkzkq46oOpz7dQaTDBdfICb4N14+GARUDw2XV2N4tvzg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10.0.0"
++      },
++      "peerDependencies": {
++        "bufferutil": "^4.0.1",
++        "utf-8-validate": ">=5.0.2"
++      },
++      "peerDependenciesMeta": {
++        "bufferutil": {
++          "optional": true
++        },
++        "utf-8-validate": {
++          "optional": true
++        }
++      }
++    }
++  }
++}
+diff --git a/flashforge/package.json b/flashforge/package.json
+new file mode 100644
+index 0000000..7a3113a
+--- /dev/null
++++ b/flashforge/package.json
+@@ -0,0 +1 @@
++{"name":"obico-flashforge","type":"module","private":true,"dependencies":{"@ghosttypes/ff-api":"3.0.0","ws":"8.18.3"}}
+diff --git a/flashforge/printer.js b/flashforge/printer.js
+new file mode 100644
+index 0000000..38a55ec
+--- /dev/null
++++ b/flashforge/printer.js
+@@ -0,0 +1,206 @@
++import { randomUUID } from "node:crypto";
++import { Camera } from "./camera.js";
++import { createRequire } from "node:module";
++import { dirname, join } from "node:path";
++import { mkdtemp, writeFile, rm } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import ff from "@ghosttypes/ff-api";
++
++// Pinned v3 parser. Upstream's public connectPrinter also takes a TCP
++// control lock, which monitoring must never do.
++const require = createRequire(import.meta.url);
++const { MachineInfo } = require(join(
++  dirname(require.resolve("@ghosttypes/ff-api")),
++  "models/MachineInfo.js"
++));
++
++export function check(condition, message) {
++  if (!condition) throw new RangeError(message);
++}
++
++export function mappings(tools, slots) {
++  check(
++    tools.length >= 1 &&
++      tools.length <= 4 &&
++      new Set(tools.map((t) => t.slot)).size === tools.length,
++    "Select a different IFS slot for each tool."
++  );
++  const result = tools.map(({ slot, material, color, toolId }) => {
++    const s = slots.find((s) => s.id === slot);
++    check(
++      s?.present && s.material && s.color,
++      "IFS " + slot + " is missing filament or color data."
++    );
++    check(
++      material && s.material.toUpperCase() === material.toUpperCase(),
++      "IFS " + slot + " needs " + material + "."
++    );
++    check(
++      /^#[0-9a-f]{6}$/i.test(s.color) && /^#[0-9a-f]{6}$/i.test(color),
++      "Check IFS and profile colors."
++    );
++    return {
++      toolId,
++      slotId: slot,
++      materialName: s.material,
++      toolMaterialColor: color,
++      slotMaterialColor: s.color,
++    };
++  });
++  ff.validateMaterialMappings(result);
++  return result;
++}
++
++export class Printer {
++  constructor(serial, code, host, httpPort = 8898) {
++    this.host = host;
++    this.serial = serial;
++    this.http = new ff.HttpCore(host, serial, code, { httpPort });
++    this.http.http.interceptors.request.use((config) => {
++      if (config.url?.endsWith("/detail")) config.timeout = 5000;
++      else if (!config.timeout) config.timeout = 65000;
++      return config;
++    });
++    Object.assign(this.http.http.defaults, {
++      maxRedirects: 0,
++      proxy: false,
++      maxContentLength: 2 ** 20,
++    });
++  }
++  async read() {
++    const { response, reachable } = await this.http.fetchDetail();
++    check(
++      response,
++      reachable
++        ? "Check the AD5X serial and LAN access code on Umbrel."
++        : "AD5X offline. Check LAN mode and power."
++    );
++    const d = response.detail;
++    check(
++      d.pid === 38 || /^0*26$/i.test(String(d.pid)),
++      "Unexpected printer. Expected AD5X."
++    );
++    for (const slot of d.matlStationInfo?.slotInfos ?? []) {
++      slot.hasFilament = [1, "1", true].includes(slot.hasFilament);
++    }
++    const info = new MachineInfo().fromDetail(d);
++    check(info, "Invalid AD5X status.");
++    this.device ??= new ff.AD5XBackend(this.http, info);
++    const {
++      state,
++      settings,
++      temperatures,
++      job,
++      materialStation: ifs,
++    } = ff.snapshotFromMachineInfo(info, this.device.capabilities);
++    const p = job?.progress;
++    const idle =
++      ["Ready", "Completed", "Cancelled"].includes(state) &&
++      !Number(ifs?.stateAction ?? 0) &&
++      (!d.errorCode || /^0+$/.test(d.errorCode));
++    const key = idle
++      ? JSON.stringify([state, d.printFileName, d.printDuration, d.printLayer])
++      : null;
++    if (!key || this.clearance?.key !== key)
++      this.clearance = key ? { key, ticket: randomUUID() } : null;
++    return {
++      model: "FlashForge AD5X",
++      clearTicket: this.clearance?.ticket || "",
++      capabilities: {
++        ifs: !!ifs,
++        camera: !!d.cameraStreamUrl,
++        leveling: true,
++        controls: ["pause", "resume", "cancel"],
++      },
++      state,
++      name: job?.fileName ?? "",
++      progress: p?.percentage ?? 0,
++      minutes: p?.timeRemainingMinutes ?? 0,
++      layer: p?.currentLayer ?? 0,
++      layers: p?.totalLayers ?? 0,
++      nozzleSize: settings.nozzleSize,
++      nozzle: temperatures.extruder.current,
++      target: temperatures.extruder.target,
++      bed: temperatures.bed.current,
++      bedTarget: temperatures.bed.target,
++      firmware: d.firmwareVersion ?? "",
++      camera: !!d.cameraStreamUrl,
++      error:
++        d.errorCode && !/^0+$/.test(d.errorCode) ? String(d.errorCode) : "",
++      changing: Number(ifs?.stateAction ?? 0) !== 0,
++      ifsAction: Number(ifs?.stateAction ?? 0),
++      ifsStep: Number(ifs?.stateStep ?? 0),
++      ifsSlot: Number(d.matlStationInfo?.currentLoadSlot ?? 0),
++      slots: (ifs?.slots ?? []).map((s) => ({
++        id: s.slotId,
++        material: s.materialType ?? "",
++        color: s.materialColor
++          ? "#" + s.materialColor.replace(/^#/, "").slice(0, 6)
++          : "",
++        active: s.isActive,
++        present: !s.isEmpty,
++      })),
++    };
++  }
++  async control(action, name) {
++    const status = await this.read();
++    const allowed = {
++      pause: ["Printing"],
++      resume: ["Paused"],
++      cancel: ["Paused", "Printing", "Heating"],
++    };
++    check(
++      name && status.name === name && allowed[action]?.includes(status.state),
++      "Job changed. Refresh first."
++    );
++    check(
++      await this.device[action + "Job"](),
++      "Command unconfirmed. Check the printer before retrying."
++    );
++  }
++  async send(
++    id,
++    data,
++    tools,
++    expected,
++    leveling,
++    start = false,
++    record = false
++  ) {
++    const s = await this.read();
++    check(
++      s.state === "Ready" &&
++        !s.error &&
++        !s.changing &&
++        (!s.nozzleSize || s.nozzleSize === 0.4),
++      "Wait for AD5X to be ready and clear the plate."
++    );
++    const materialMappings = mappings(tools, s.slots);
++    check(
++      JSON.stringify(materialMappings) === JSON.stringify(expected),
++      "IFS changed. Prepare again."
++    );
++    const dir = await mkdtemp(join(tmpdir(), "forge-"));
++    try {
++      const filePath = join(dir, "Obico-" + id.slice(0, 12) + ".gcode");
++      await writeFile(filePath, data, { mode: 0o600 });
++      check(
++        await this.device.uploadFile({
++          filePath,
++          startPrint: start,
++          timeLapseVideo: start && record,
++          levelingBeforePrint: start && leveling,
++          materialMappings,
++        }),
++        "Upload unconfirmed. Check AD5X before retrying."
++      );
++    } finally {
++      await rm(dir, { recursive: true, force: true });
++    }
++  }
++  async camera(recording = false) {
++    this.feed ??= new Camera(this.host);
++    if (recording) this.feed.recording = true;
++    return this.feed.frame();
++  }
++}
+diff --git a/flashforge/state.js b/flashforge/state.js
+new file mode 100644
+index 0000000..4b1325f
+--- /dev/null
++++ b/flashforge/state.js
+@@ -0,0 +1,101 @@
++import { isIPv4 } from "node:net";
++import fs from "node:fs";
++import {
++  createCipheriv,
++  createDecipheriv,
++  randomBytes,
++  scryptSync,
++} from "node:crypto";
++import { check } from "./printer.js";
++import { createConnection } from "node:net";
++import { createSocket } from "node:dgram";
++export function storage(root, password) {
++  const file = root + "/configuration.v1";
++  const key = scryptSync(password, "forge/storage/1", 32);
++  function read() {
++    if (!fs.existsSync(file)) return { devices: [] };
++    const b = fs.readFileSync(file);
++    const d = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12));
++    d.setAuthTag(b.subarray(12, 28));
++    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]));
++  }
++  let state = read();
++  return {
++    get: () => state,
++    save(delta) {
++      const next = { ...state, ...delta };
++      const iv = randomBytes(12),
++        c = createCipheriv("aes-256-gcm", key, iv);
++      const body = Buffer.concat([c.update(JSON.stringify(next)), c.final()]);
++      fs.writeFileSync(
++        file + ".tmp",
++        Buffer.concat([iv, c.getAuthTag(), body]),
++        { mode: 0o600, flush: true }
++      );
++      fs.renameSync(file + ".tmp", file);
++      state = next;
++    },
++  };
++}
++// Targeted LAN discovery. Only accept the modern 276-byte reply from the requested IP.
++export async function discover(host) {
++  check(privateAddress(host), "Enter a private printer IP.");
++  // Stock M115 is informational and does not require taking a control lock.
++  const serial = await new Promise((resolve) => {
++    const sock = createConnection({ host, port: 8899 }, () =>
++      sock.write("~M115\r\n")
++    );
++    let bytes = "";
++    const timer = setTimeout(() => finish(), 2000);
++    function finish(value) {
++      clearTimeout(timer);
++      sock.destroy();
++      resolve(value);
++    }
++    sock
++      .on("error", () => finish())
++      .on("end", () => finish())
++      .on("data", (chunk) => {
++        bytes += chunk;
++        const m = bytes.match(/\bSN\s*:\s*([A-Za-z0-9_-]{5,80})[\r\n\s]/i);
++        if (m || bytes.length > 4096) finish(m?.[1]);
++      });
++  });
++  if (serial) return serial;
++  return new Promise((resolve, reject) => {
++    const socket = createSocket("udp4");
++    let done = false;
++    function finish(serial) {
++      if (done) return;
++      done = true;
++      clearTimeout(timer);
++      socket.close();
++      if (serial) resolve(serial);
++      else
++        reject(
++          new RangeError(
++            "No AD5X discovery reply. Check the IP and LAN mode, or check the LAN code."
++          )
++        );
++    }
++    const timer = setTimeout(() => finish(), 3500);
++    socket.on("error", () => finish());
++    socket.on("message", (bytes, peer) => {
++      if (peer.address !== host || bytes.length !== 276) return;
++      const serial = bytes.subarray(146, 274).toString().split("\0")[0].trim();
++      if (/^[A-Za-z0-9_-]{5,80}$/.test(serial)) finish(serial);
++    });
++    for (const port of [48899, 19000, 8899])
++      socket.send(Buffer.alloc(0), port, host);
++  });
++}
++export function privateAddress(ip, tailnet = false) {
++  if (!isIPv4(ip)) return false;
++  const [a, b] = ip.split(".").map(Number);
++  return (
++    a === 10 ||
++    (a === 172 && b >= 16 && b < 32) ||
++    (a === 192 && b === 168) ||
++    (tailnet && a === 100 && b >= 64 && b <= 127)
++  );
++}
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 4340579..dfbd019 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -2025,6 +2025,70 @@
+         "node": ">=6.9.0"
+       }
+     },
++    "node_modules/@esbuild/aix-ppc64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.20.2.tgz",
++      "integrity": "sha512-D+EBOJHXdNZcLJRBkhENNG8Wji2kgc9AZ9KiPr1JuZjsNtyHzrsfLRrY0tk2H2aoFu6RANO1y1iPPUCDYWkb5g==",
++      "cpu": [
++        "ppc64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "aix"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-arm": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.20.2.tgz",
++      "integrity": "sha512-t98Ra6pw2VaDhqNWO2Oph2LXbz/EJcnLmKLGBJwEwXX/JAN83Fym1rU8l0JUWK6HkIbWONCSSatf4sf2NBRx/w==",
++      "cpu": [
++        "arm"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.20.2.tgz",
++      "integrity": "sha512-mRzjLacRtl/tWU0SvD8lUEwb61yP9cqQo6noDZP/O8VkwafSYwZ4yWy24kan8jE/IMERpYncRt2dw438LP3Xmg==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.20.2.tgz",
++      "integrity": "sha512-btzExgV+/lMGDDa194CcUQm53ncxzeBrWJcncOBxuC6ndBkKxnHdFJn86mCIgTELsooUmwUm9FkhSp5HYu00Rg==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
+     "node_modules/@esbuild/darwin-arm64": {
+       "version": "0.20.2",
+       "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.20.2.tgz",
+@@ -2041,6 +2105,294 @@
+         "node": ">=12"
+       }
+     },
++    "node_modules/@esbuild/darwin-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.20.2.tgz",
++      "integrity": "sha512-tBcXp9KNphnNH0dfhv8KYkZhjc+H3XBkF5DKtswJblV7KlT9EI2+jeA8DgBjp908WEuYll6pF+UStUCfEpdysA==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/freebsd-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.20.2.tgz",
++      "integrity": "sha512-d3qI41G4SuLiCGCFGUrKsSeTXyWG6yem1KcGZVS+3FYlYhtNoNgYrWcvkOoaqMhwXSMrZRl69ArHsGJ9mYdbbw==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/freebsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.20.2.tgz",
++      "integrity": "sha512-d+DipyvHRuqEeM5zDivKV1KuXn9WeRX6vqSqIDgwIfPQtwMP4jaDsQsDncjTDDsExT4lR/91OLjRo8bmC1e+Cw==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-arm": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.20.2.tgz",
++      "integrity": "sha512-VhLPeR8HTMPccbuWWcEUD1Az68TqaTYyj6nfE4QByZIQEQVWBB8vup8PpR7y1QHL3CpcF6xd5WVBU/+SBEvGTg==",
++      "cpu": [
++        "arm"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.20.2.tgz",
++      "integrity": "sha512-9pb6rBjGvTFNira2FLIWqDk/uaf42sSyLE8j1rnUpuzsODBq7FvpwHYZxQ/It/8b+QOS1RYfqgGFNLRI+qlq2A==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-ia32": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.20.2.tgz",
++      "integrity": "sha512-o10utieEkNPFDZFQm9CoP7Tvb33UutoJqg3qKf1PWVeeJhJw0Q347PxMvBgVVFgouYLGIhFYG0UGdBumROyiig==",
++      "cpu": [
++        "ia32"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-loong64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.20.2.tgz",
++      "integrity": "sha512-PR7sp6R/UC4CFVomVINKJ80pMFlfDfMQMYynX7t1tNTeivQ6XdX5r2XovMmha/VjR1YN/HgHWsVcTRIMkymrgQ==",
++      "cpu": [
++        "loong64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-mips64el": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.20.2.tgz",
++      "integrity": "sha512-4BlTqeutE/KnOiTG5Y6Sb/Hw6hsBOZapOVF6njAESHInhlQAghVVZL1ZpIctBOoTFbQyGW+LsVYZ8lSSB3wkjA==",
++      "cpu": [
++        "mips64el"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-ppc64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.20.2.tgz",
++      "integrity": "sha512-rD3KsaDprDcfajSKdn25ooz5J5/fWBylaaXkuotBDGnMnDP1Uv5DLAN/45qfnf3JDYyJv/ytGHQaziHUdyzaAg==",
++      "cpu": [
++        "ppc64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-riscv64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.20.2.tgz",
++      "integrity": "sha512-snwmBKacKmwTMmhLlz/3aH1Q9T8v45bKYGE3j26TsaOVtjIag4wLfWSiZykXzXuE1kbCE+zJRmwp+ZbIHinnVg==",
++      "cpu": [
++        "riscv64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-s390x": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.20.2.tgz",
++      "integrity": "sha512-wcWISOobRWNm3cezm5HOZcYz1sKoHLd8VL1dl309DiixxVFoFe/o8HnwuIwn6sXre88Nwj+VwZUvJf4AFxkyrQ==",
++      "cpu": [
++        "s390x"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.20.2.tgz",
++      "integrity": "sha512-1MdwI6OOTsfQfek8sLwgyjOXAu+wKhLEoaOLTjbijk6E2WONYpH9ZU2mNtR+lZ2B4uwr+usqGuVfFT9tMtGvGw==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/netbsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.20.2.tgz",
++      "integrity": "sha512-K8/DhBxcVQkzYc43yJXDSyjlFeHQJBiowJ0uVL6Tor3jGQfSGHNNJcWxNbOI8v5k82prYqzPuwkzHt3J1T1iZQ==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "netbsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/openbsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.20.2.tgz",
++      "integrity": "sha512-eMpKlV0SThJmmJgiVyN9jTPJ2VBPquf6Kt/nAoo6DgHAoN57K15ZghiHaMvqjCye/uU4X5u3YSMgVBI1h3vKrQ==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "openbsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/sunos-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.20.2.tgz",
++      "integrity": "sha512-2UyFtRC6cXLyejf/YEld4Hajo7UHILetzE1vsRcGL3earZEW77JxrFjH4Ez2qaTiEfMgAXxfAZCm1fvM/G/o8w==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "sunos"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.20.2.tgz",
++      "integrity": "sha512-GRibxoawM9ZCnDxnP3usoUDO9vUkpAxIIZ6GQI+IlVmr5kP3zUq+l17xELTHMWTWzjxa2guPNyrpq1GWmPvcGQ==",
++      "cpu": [
++        "arm64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-ia32": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.20.2.tgz",
++      "integrity": "sha512-HfLOfn9YWmkSKRQqovpnITazdtquEW8/SoHW7pWpuEeguaZI4QnCRW6b+oZTztdBnZOS2hqJ6im/D5cPzBTTlQ==",
++      "cpu": [
++        "ia32"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.20.2.tgz",
++      "integrity": "sha512-N49X4lJX27+l9jbLKSqZ6bKNjzQvHaT8IIFUy+YIqmXQdjYCToGWwOItDrfby14c78aDd5NHQl29xingXfCdLQ==",
++      "cpu": [
++        "x64"
++      ],
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
+     "node_modules/@eslint-community/eslint-utils": {
+       "version": "4.4.0",
+       "resolved": "https://registry.npmjs.org/@eslint-community/eslint-utils/-/eslint-utils-4.4.0.tgz",
+@@ -4844,6 +5196,7 @@
+     },
+     "node_modules/canvas-gauges": {
+       "version": "2.1.7",
++      "resolved": "git+ssh://git@github.com/Mikhus/canvas-gauges.git#6b179f83b7f03926a4d58ac09e15525d19fad3d1",
+       "license": "MIT"
+     },
+     "node_modules/case-sensitive-paths-webpack-plugin": {
+@@ -19618,8 +19971,7 @@
+       "version": "7.21.0-placeholder-for-preset-env.2",
+       "resolved": "https://registry.npmjs.org/@babel/plugin-proposal-private-property-in-object/-/plugin-proposal-private-property-in-object-7.21.0-placeholder-for-preset-env.2.tgz",
+       "integrity": "sha512-SOSkfJDddaM7mak6cPEpswyTRnuRltl429hMraQEglW+OkovnCzsiszTmsrlY//qLFjCpQDFRvjdm2wA5pPm9w==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "@babel/plugin-proposal-unicode-property-regex": {
+       "version": "7.18.6",
+@@ -20481,12 +20833,144 @@
+         "to-fast-properties": "^2.0.0"
+       }
+     },
++    "@esbuild/aix-ppc64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.20.2.tgz",
++      "integrity": "sha512-D+EBOJHXdNZcLJRBkhENNG8Wji2kgc9AZ9KiPr1JuZjsNtyHzrsfLRrY0tk2H2aoFu6RANO1y1iPPUCDYWkb5g==",
++      "optional": true
++    },
++    "@esbuild/android-arm": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.20.2.tgz",
++      "integrity": "sha512-t98Ra6pw2VaDhqNWO2Oph2LXbz/EJcnLmKLGBJwEwXX/JAN83Fym1rU8l0JUWK6HkIbWONCSSatf4sf2NBRx/w==",
++      "optional": true
++    },
++    "@esbuild/android-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.20.2.tgz",
++      "integrity": "sha512-mRzjLacRtl/tWU0SvD8lUEwb61yP9cqQo6noDZP/O8VkwafSYwZ4yWy24kan8jE/IMERpYncRt2dw438LP3Xmg==",
++      "optional": true
++    },
++    "@esbuild/android-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.20.2.tgz",
++      "integrity": "sha512-btzExgV+/lMGDDa194CcUQm53ncxzeBrWJcncOBxuC6ndBkKxnHdFJn86mCIgTELsooUmwUm9FkhSp5HYu00Rg==",
++      "optional": true
++    },
+     "@esbuild/darwin-arm64": {
+       "version": "0.20.2",
+       "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.20.2.tgz",
+       "integrity": "sha512-4J6IRT+10J3aJH3l1yzEg9y3wkTDgDk7TSDFX+wKFiWjqWp/iCfLIYzGyasx9l0SAFPT1HwSCR+0w/h1ES/MjA==",
+       "optional": true
+     },
++    "@esbuild/darwin-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.20.2.tgz",
++      "integrity": "sha512-tBcXp9KNphnNH0dfhv8KYkZhjc+H3XBkF5DKtswJblV7KlT9EI2+jeA8DgBjp908WEuYll6pF+UStUCfEpdysA==",
++      "optional": true
++    },
++    "@esbuild/freebsd-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.20.2.tgz",
++      "integrity": "sha512-d3qI41G4SuLiCGCFGUrKsSeTXyWG6yem1KcGZVS+3FYlYhtNoNgYrWcvkOoaqMhwXSMrZRl69ArHsGJ9mYdbbw==",
++      "optional": true
++    },
++    "@esbuild/freebsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.20.2.tgz",
++      "integrity": "sha512-d+DipyvHRuqEeM5zDivKV1KuXn9WeRX6vqSqIDgwIfPQtwMP4jaDsQsDncjTDDsExT4lR/91OLjRo8bmC1e+Cw==",
++      "optional": true
++    },
++    "@esbuild/linux-arm": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.20.2.tgz",
++      "integrity": "sha512-VhLPeR8HTMPccbuWWcEUD1Az68TqaTYyj6nfE4QByZIQEQVWBB8vup8PpR7y1QHL3CpcF6xd5WVBU/+SBEvGTg==",
++      "optional": true
++    },
++    "@esbuild/linux-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.20.2.tgz",
++      "integrity": "sha512-9pb6rBjGvTFNira2FLIWqDk/uaf42sSyLE8j1rnUpuzsODBq7FvpwHYZxQ/It/8b+QOS1RYfqgGFNLRI+qlq2A==",
++      "optional": true
++    },
++    "@esbuild/linux-ia32": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.20.2.tgz",
++      "integrity": "sha512-o10utieEkNPFDZFQm9CoP7Tvb33UutoJqg3qKf1PWVeeJhJw0Q347PxMvBgVVFgouYLGIhFYG0UGdBumROyiig==",
++      "optional": true
++    },
++    "@esbuild/linux-loong64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.20.2.tgz",
++      "integrity": "sha512-PR7sp6R/UC4CFVomVINKJ80pMFlfDfMQMYynX7t1tNTeivQ6XdX5r2XovMmha/VjR1YN/HgHWsVcTRIMkymrgQ==",
++      "optional": true
++    },
++    "@esbuild/linux-mips64el": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.20.2.tgz",
++      "integrity": "sha512-4BlTqeutE/KnOiTG5Y6Sb/Hw6hsBOZapOVF6njAESHInhlQAghVVZL1ZpIctBOoTFbQyGW+LsVYZ8lSSB3wkjA==",
++      "optional": true
++    },
++    "@esbuild/linux-ppc64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.20.2.tgz",
++      "integrity": "sha512-rD3KsaDprDcfajSKdn25ooz5J5/fWBylaaXkuotBDGnMnDP1Uv5DLAN/45qfnf3JDYyJv/ytGHQaziHUdyzaAg==",
++      "optional": true
++    },
++    "@esbuild/linux-riscv64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.20.2.tgz",
++      "integrity": "sha512-snwmBKacKmwTMmhLlz/3aH1Q9T8v45bKYGE3j26TsaOVtjIag4wLfWSiZykXzXuE1kbCE+zJRmwp+ZbIHinnVg==",
++      "optional": true
++    },
++    "@esbuild/linux-s390x": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.20.2.tgz",
++      "integrity": "sha512-wcWISOobRWNm3cezm5HOZcYz1sKoHLd8VL1dl309DiixxVFoFe/o8HnwuIwn6sXre88Nwj+VwZUvJf4AFxkyrQ==",
++      "optional": true
++    },
++    "@esbuild/linux-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.20.2.tgz",
++      "integrity": "sha512-1MdwI6OOTsfQfek8sLwgyjOXAu+wKhLEoaOLTjbijk6E2WONYpH9ZU2mNtR+lZ2B4uwr+usqGuVfFT9tMtGvGw==",
++      "optional": true
++    },
++    "@esbuild/netbsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.20.2.tgz",
++      "integrity": "sha512-K8/DhBxcVQkzYc43yJXDSyjlFeHQJBiowJ0uVL6Tor3jGQfSGHNNJcWxNbOI8v5k82prYqzPuwkzHt3J1T1iZQ==",
++      "optional": true
++    },
++    "@esbuild/openbsd-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.20.2.tgz",
++      "integrity": "sha512-eMpKlV0SThJmmJgiVyN9jTPJ2VBPquf6Kt/nAoo6DgHAoN57K15ZghiHaMvqjCye/uU4X5u3YSMgVBI1h3vKrQ==",
++      "optional": true
++    },
++    "@esbuild/sunos-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.20.2.tgz",
++      "integrity": "sha512-2UyFtRC6cXLyejf/YEld4Hajo7UHILetzE1vsRcGL3earZEW77JxrFjH4Ez2qaTiEfMgAXxfAZCm1fvM/G/o8w==",
++      "optional": true
++    },
++    "@esbuild/win32-arm64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.20.2.tgz",
++      "integrity": "sha512-GRibxoawM9ZCnDxnP3usoUDO9vUkpAxIIZ6GQI+IlVmr5kP3zUq+l17xELTHMWTWzjxa2guPNyrpq1GWmPvcGQ==",
++      "optional": true
++    },
++    "@esbuild/win32-ia32": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.20.2.tgz",
++      "integrity": "sha512-HfLOfn9YWmkSKRQqovpnITazdtquEW8/SoHW7pWpuEeguaZI4QnCRW6b+oZTztdBnZOS2hqJ6im/D5cPzBTTlQ==",
++      "optional": true
++    },
++    "@esbuild/win32-x64": {
++      "version": "0.20.2",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.20.2.tgz",
++      "integrity": "sha512-N49X4lJX27+l9jbLKSqZ6bKNjzQvHaT8IIFUy+YIqmXQdjYCToGWwOItDrfby14c78aDd5NHQl29xingXfCdLQ==",
++      "optional": true
++    },
+     "@eslint-community/eslint-utils": {
+       "version": "4.4.0",
+       "resolved": "https://registry.npmjs.org/@eslint-community/eslint-utils/-/eslint-utils-4.4.0.tgz",
+@@ -20576,8 +21060,7 @@
+     "@fortawesome/vue-fontawesome": {
+       "version": "2.0.10",
+       "resolved": "https://registry.npmjs.org/@fortawesome/vue-fontawesome/-/vue-fontawesome-2.0.10.tgz",
+-      "integrity": "sha512-OTETSXz+3ygD2OK2/vy82cmUBpuJqeOAg4gfnnv+f2Rir1tDIhQg026Q3NQxznq83ZLz8iNqGG9XJm26inpDeg==",
+-      "requires": {}
++      "integrity": "sha512-OTETSXz+3ygD2OK2/vy82cmUBpuJqeOAg4gfnnv+f2Rir1tDIhQg026Q3NQxznq83ZLz8iNqGG9XJm26inpDeg=="
+     },
+     "@gulpjs/to-absolute-glob": {
+       "version": "4.0.0",
+@@ -21086,8 +21569,7 @@
+       "version": "4.5.19",
+       "resolved": "https://registry.npmjs.org/@vue/cli-plugin-vuex/-/cli-plugin-vuex-4.5.19.tgz",
+       "integrity": "sha512-DUmfdkG3pCdkP7Iznd87RfE9Qm42mgp2hcrNcYQYSru1W1gX2dG/JcW8bxmeGSa06lsxi9LEIc/QD1yPajSCZw==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "@vue/cli-service": {
+       "version": "4.3.1",
+@@ -21279,8 +21761,7 @@
+       "version": "1.1.2",
+       "resolved": "https://registry.npmjs.org/@vue/preload-webpack-plugin/-/preload-webpack-plugin-1.1.2.tgz",
+       "integrity": "sha512-LIZMuJk38pk9U9Ur4YzHjlIyMuxPlACdBIHH9/nGYVTsaGKOSnSuELiE8vS9wa+dJpIYspYUOqk+L1Q4pgHQHQ==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "@vue/web-component-wrapper": {
+       "version": "1.3.0",
+@@ -21550,15 +22031,13 @@
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/ajv-errors/-/ajv-errors-1.0.1.tgz",
+       "integrity": "sha512-DCRfO/4nQ+89p/RK43i8Ezd41EqdGIU4ld7nGF8OQ14oc/we5rEntLCUa7+jrn3nn83BosfwZA0wb4pon2o8iQ==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "ajv-keywords": {
+       "version": "3.5.2",
+       "resolved": "https://registry.npmjs.org/ajv-keywords/-/ajv-keywords-3.5.2.tgz",
+       "integrity": "sha512-5p6WTN0DdTGVQk6VjcEju19IgaHudalcfabD7yhDGeA6bcQnmL+CpveLJq/3hvfwd1aof6L386Ougkx6RfyMIQ==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "alphanum-sort": {
+       "version": "1.0.2",
+@@ -22153,8 +22632,7 @@
+     "bootstrap": {
+       "version": "4.6.2",
+       "resolved": "https://registry.npmjs.org/bootstrap/-/bootstrap-4.6.2.tgz",
+-      "integrity": "sha512-51Bbp/Uxr9aTuy6ca/8FbFloBUJZLHwnhTcnjIeRn2suQWsWzcuJhGjKDB5eppVte/8oCdOL3VuwxvZDUggwGQ==",
+-      "requires": {}
++      "integrity": "sha512-51Bbp/Uxr9aTuy6ca/8FbFloBUJZLHwnhTcnjIeRn2suQWsWzcuJhGjKDB5eppVte/8oCdOL3VuwxvZDUggwGQ=="
+     },
+     "bootstrap-vue": {
+       "version": "2.23.1",
+@@ -22560,7 +23038,8 @@
+       "dev": true
+     },
+     "canvas-gauges": {
+-      "version": "2.1.7"
++      "version": "git+ssh://git@github.com/Mikhus/canvas-gauges.git#6b179f83b7f03926a4d58ac09e15525d19fad3d1",
++      "from": "canvas-gauges@Mikhus/canvas-gauges"
+     },
+     "case-sensitive-paths-webpack-plugin": {
+       "version": "2.4.0",
+@@ -24811,8 +25290,7 @@
+       "version": "8.8.0",
+       "resolved": "https://registry.npmjs.org/eslint-config-prettier/-/eslint-config-prettier-8.8.0.tgz",
+       "integrity": "sha512-wLbQiFre3tdGgpDv67NQKnJuTlcUVYHas3k+DZCc2U2BadthoEY4B7hLPvAxaqdyOGCzuLfii2fqGph10va7oA==",
+-      "dev": true,
+-      "requires": {}
++      "dev": true
+     },
+     "eslint-plugin-prettier": {
+       "version": "4.2.1",
+@@ -24875,8 +25353,7 @@
+           "version": "5.3.2",
+           "resolved": "https://registry.npmjs.org/acorn-jsx/-/acorn-jsx-5.3.2.tgz",
+           "integrity": "sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==",
+-          "dev": true,
+-          "requires": {}
++          "dev": true
+         }
+       }
+     },
+@@ -26313,8 +26790,7 @@
+     "i18next-vue": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/i18next-vue/-/i18next-vue-1.1.0.tgz",
+-      "integrity": "sha512-BPQT/Hg59WO27lYhcv6FvESeXa37dgc+3v4bHSq1nj3HMorEygpHg9931gIn7L033i+oufYd9MZiHLVJlgdc8w==",
+-      "requires": {}
++      "integrity": "sha512-BPQT/Hg59WO27lYhcv6FvESeXa37dgc+3v4bHSq1nj3HMorEygpHg9931gIn7L033i+oufYd9MZiHLVJlgdc8w=="
+     },
+     "iconv-lite": {
+       "version": "0.4.24",
+@@ -28637,8 +29113,7 @@
+     "portal-vue": {
+       "version": "2.1.7",
+       "resolved": "https://registry.npmjs.org/portal-vue/-/portal-vue-2.1.7.tgz",
+-      "integrity": "sha512-+yCno2oB3xA7irTt0EU5Ezw22L2J51uKAacE/6hMPMoO/mx3h4rXFkkBkT4GFsMDv/vEe8TNKC3ujJJ0PTwb6g==",
+-      "requires": {}
++      "integrity": "sha512-+yCno2oB3xA7irTt0EU5Ezw22L2J51uKAacE/6hMPMoO/mx3h4rXFkkBkT4GFsMDv/vEe8TNKC3ujJJ0PTwb6g=="
+     },
+     "portfinder": {
+       "version": "1.0.32",
+@@ -32060,8 +32535,7 @@
+     "vue-class-component": {
+       "version": "7.2.6",
+       "resolved": "https://registry.npmjs.org/vue-class-component/-/vue-class-component-7.2.6.tgz",
+-      "integrity": "sha512-+eaQXVrAm/LldalI272PpDe3+i4mPis0ORiMYxF6Ae4hyuCh15W8Idet7wPUEs4N4YptgFHGys4UrgNQOMyO6w==",
+-      "requires": {}
++      "integrity": "sha512-+eaQXVrAm/LldalI272PpDe3+i4mPis0ORiMYxF6Ae4hyuCh15W8Idet7wPUEs4N4YptgFHGys4UrgNQOMyO6w=="
+     },
+     "vue-click-outside": {
+       "version": "1.1.0",
+@@ -32110,8 +32584,7 @@
+     "vue-loading-overlay": {
+       "version": "3.4.3",
+       "resolved": "https://registry.npmjs.org/vue-loading-overlay/-/vue-loading-overlay-3.4.3.tgz",
+-      "integrity": "sha512-Q4+RNnI6+szylJ98Abnp9CUDagKphZMt7okznGu1m7tidZX5b9u+a+De6uktWa5WULu/as+IsrWVR8lpmbDDOA==",
+-      "requires": {}
++      "integrity": "sha512-Q4+RNnI6+szylJ98Abnp9CUDagKphZMt7okznGu1m7tidZX5b9u+a+De6uktWa5WULu/as+IsrWVR8lpmbDDOA=="
+     },
+     "vue-markdown": {
+       "version": "2.2.4",
+@@ -32153,8 +32626,7 @@
+     "vue-onoff-toggle": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/vue-onoff-toggle/-/vue-onoff-toggle-1.1.1.tgz",
+-      "integrity": "sha512-/uC+demEwR5p1XbfHByxhMQGu1axCuGTn3kGZVaxS8wMJFwgdkBKM4Uamto6yGiOUm5QAuK/IwszRaKSF+h7VQ==",
+-      "requires": {}
++      "integrity": "sha512-/uC+demEwR5p1XbfHByxhMQGu1axCuGTn3kGZVaxS8wMJFwgdkBKM4Uamto6yGiOUm5QAuK/IwszRaKSF+h7VQ=="
+     },
+     "vue-plugin-load-script": {
+       "version": "1.3.6",
+@@ -32288,8 +32760,7 @@
+     "vuex": {
+       "version": "3.6.2",
+       "resolved": "https://registry.npmjs.org/vuex/-/vuex-3.6.2.tgz",
+-      "integrity": "sha512-ETW44IqCgBpVomy520DT5jf8n0zoCac+sxWnn+hMe/CzaSejb/eVw2YToiXYX+Ex/AuHHia28vWTq4goAexFbw==",
+-      "requires": {}
++      "integrity": "sha512-ETW44IqCgBpVomy520DT5jf8n0zoCac+sxWnn+hMe/CzaSejb/eVw2YToiXYX+Ex/AuHHia28vWTq4goAexFbw=="
+     },
+     "walk-sync": {
+       "version": "2.2.0",
+diff --git a/frontend/src/components/PageLayout.vue b/frontend/src/components/PageLayout.vue
+index 7b3c458..b1181dc 100644
+--- a/frontend/src/components/PageLayout.vue
++++ b/frontend/src/components/PageLayout.vue
+@@ -24,6 +24,7 @@
+             {{$t("Printers")}}
+           </a>
+         </li>
++        <li v-if="user && slicing" :class="{ active: path === '/slicing/' }"><a href="/slicing/"><font-awesome-icon icon="fa-layer-group" /> Slice</a></li>
+         <li v-if="user" :class="{ active: path.includes('/g_code_') }">
+           <a href="/g_code_folders/cloud/">
+             <font-awesome-icon icon="fa-file-code" />
+@@ -127,7 +128,7 @@
+ 
+ <script>
+ import get from 'lodash/get'
+-import { inMobileWebView, user, settings } from '@src/lib/page-context'
++import { inMobileWebView, user, settings, pageContext } from '@src/lib/page-context'
+ import { onSignedInPageShown } from '@config/event-handler'
+ 
+ export default {
+@@ -143,6 +144,7 @@ export default {
+   data() {
+     return {
+       collapsed: true,
++      slicing: pageContext().slicing,
+       path: window.location.pathname,
+       user: null,
+       allowSignUp: false,
+diff --git a/frontend/src/lib/plate.js b/frontend/src/lib/plate.js
+new file mode 100644
+index 0000000..f4916d7
+--- /dev/null
++++ b/frontend/src/lib/plate.js
+@@ -0,0 +1,147 @@
++import * as T from 'three'
++import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
++import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
++import { projectMesh } from './project-mesh'
++
++export function parsePaths(gcode, tools) {
++  // JusPrin AD5X profiles use absolute millimetres, relative extrusion and linear output.
++  let x = 0,
++    y = 0,
++    z = 0,
++    tool = 0,
++    relative = false,
++    layer = -1
++  const vertices = [],
++    colors = [],
++    ends = []
++  const palette = tools.map((t) => new T.Color(t.color))
++  for (const line of gcode.split('\n')) {
++    if (line.startsWith(';LAYER_CHANGE')) {
++      if (layer >= 0) ends.push(vertices.length / 3)
++      layer++
++      continue
++    }
++    if (/^T\d+/.test(line)) {
++      tool = parseInt(line.slice(1))
++      continue
++    }
++    if (/^M83\b/.test(line)) relative = true
++    if (/^M82\b/.test(line)) relative = false
++    if (/^G[23] /.test(line))
++      throw Error('Arc preview unavailable. Inspect the downloaded project.')
++    if (!/^G[01] /.test(line)) continue
++    const a = {}
++    for (const m of line.split(';')[0].matchAll(/([XYZEF])(-?[\d.]+)/g)) a[m[1]] = Number(m[2])
++    const nx = a.X ?? x,
++      ny = a.Y ?? y,
++      nz = a.Z ?? z
++    if (relative && layer >= 0 && a.E > 0 && (nx !== x || ny !== y)) {
++      vertices.push(x, y, z, nx, ny, nz)
++      const c = palette[tool] || palette[0]
++      colors.push(c.r, c.g, c.b, c.r, c.g, c.b)
++      if (vertices.length > 12000000)
++        throw Error('Preview too large. Download the project for inspection.')
++    }
++    x = nx
++    y = ny
++    z = nz
++  }
++  ends.push(vertices.length / 3)
++  if (!vertices.length) throw Error('No extrusion visible')
++  return { vertices, colors, ends }
++}
++
++export class Plate {
++  constructor(el) {
++    const view = (this.view = new T.WebGLRenderer({ antialias: true, alpha: true }))
++    el.appendChild(view.domElement)
++    view.setPixelRatio(Math.min(2, window.devicePixelRatio))
++    const scene = (this.scene = new T.Scene())
++    const cam = (this.camera = new T.PerspectiveCamera(35, 1, 0.1, 2000))
++    cam.up.set(0, 0, 1)
++    cam.position.set(330, -260, 330)
++    const controls = (this.controls = new OrbitControls(cam, view.domElement))
++    controls.target.set(110, 110, 10)
++    controls.update()
++    controls.addEventListener('change', () => this.draw())
++    const bed = new T.Mesh(
++      new T.PlaneGeometry(220, 220),
++      new T.MeshBasicMaterial({ color: 0x253748, side: T.DoubleSide })
++    )
++    bed.position.set(110, 110, -0.35)
++    const grid = new T.GridHelper(220, 22, 0x809bad, 0x415667)
++    grid.rotation.x = Math.PI / 2
++    grid.position.set(110, 110, -0.12)
++    const sun = new T.DirectionalLight(0xffffff, 2.4)
++    sun.position.set(160, -130, 240)
++    this.content = new T.Group()
++    scene.add(this.content, bed, grid, sun, new T.AmbientLight(0xffffff, 1.5))
++    this.observer = new ResizeObserver(() => {
++      const w = el.clientWidth,
++        h = el.clientHeight
++      if (w && h) {
++        view.setSize(w, h)
++        cam.aspect = w / h
++        cam.updateProjectionMatrix()
++        this.draw()
++      }
++    })
++    this.observer.observe(el)
++  }
++  draw() {
++    this.view.render(this.scene, this.camera)
++  }
++  clear() {
++    this.content.traverse((o) => {
++      o.geometry?.dispose()
++      if (o.material) [o.material].flat().forEach((m) => m.dispose())
++    })
++    this.content.clear()
++  }
++  show(objects, tools, models, plate) {
++    this.clear()
++    for (const obj of objects) {
++      const source = models.get(obj.project)
++      if (!source) continue
++      if (source.project) {
++        this.content.add(projectMesh(source.raw, tools, plate))
++      } else {
++        const model = new T.Mesh(
++          new STLLoader().parse(source.raw),
++          new T.MeshStandardMaterial({
++            color: tools[obj.tool]?.color || '#ffac44',
++            roughness: 0.6,
++            side: T.DoubleSide,
++          })
++        )
++        model.rotation.set(...obj.rotation.map(T.MathUtils.degToRad))
++        model.scale.setScalar(obj.scale)
++        model.position.set(obj.x, obj.y, 0)
++        model.position.z = -new T.Box3().setFromObject(model, true).min.z
++        this.content.add(model)
++      }
++    }
++    this.draw()
++  }
++  preview(text, tools) {
++    const { vertices, colors, ends } = parsePaths(text, tools)
++    this.clear()
++    const geometry = new T.BufferGeometry()
++    geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
++    geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
++    this.content.add(new T.LineSegments(geometry, new T.LineBasicMaterial({ vertexColors: true })))
++    this.ends = ends
++    this.draw()
++    return ends.length
++  }
++  layer(n) {
++    this.content.children[0].geometry.setDrawRange(0, this.ends[n - 1])
++    this.draw()
++  }
++  dispose() {
++    this.observer.disconnect()
++    this.controls.dispose()
++    this.clear()
++    this.view.dispose()
++  }
++}
+diff --git a/frontend/src/lib/project-mesh.js b/frontend/src/lib/project-mesh.js
+new file mode 100644
+index 0000000..51ce823
+--- /dev/null
++++ b/frontend/src/lib/project-mesh.js
+@@ -0,0 +1,110 @@
++// Orca/JusPrin reference external mesh parts through the 3MF production extension.
++// Keep this read-only. The engine receives the preserved project, never these triangles.
++import * as T from 'three'
++import { unzipSync, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js'
++
++function matrix(node) {
++  const attr = node.getAttribute('transform')
++  if (!attr) return new T.Matrix4()
++  const v = attr.trim().split(/\s+/).map(Number)
++  if (v.length !== 12 || !v.every(Number.isFinite)) throw Error('Invalid model transform')
++  return new T.Matrix4().set(
++    v[0],
++    v[3],
++    v[6],
++    v[9],
++    v[1],
++    v[4],
++    v[7],
++    v[10],
++    v[2],
++    v[5],
++    v[8],
++    v[11],
++    0,
++    0,
++    0,
++    1
++  )
++}
++
++export function projectMesh(raw, tools, plate) {
++  const files = unzipSync(new Uint8Array(raw), {
++    filter: (f) => /\.model$|model_settings.config$/.test(f.name),
++  })
++  const docs = new Map()
++  const get = (path) => {
++    if (!docs.has(path))
++      docs.set(path, new DOMParser().parseFromString(strFromU8(files[path]), 'application/xml'))
++    return docs.get(path)
++  }
++  const root = '3D/3dmodel.model'
++  const meta = files['Metadata/model_settings.config'] && get('Metadata/model_settings.config')
++  const assignment = (node, key) =>
++    node?.querySelector(':scope > metadata[key="' + key + '"]')?.getAttribute('value')
++  const plates = meta?.querySelectorAll('plate')
++  const members = plates?.[plate - 1]?.querySelectorAll('model_instance')
++  const selected = new Set(Array.from(members || []).map((n) => assignment(n, 'object_id')))
++  let vertices = 0
++  function build(node, parent, path, owner, tool, depth) {
++    if (depth > 24) throw Error('Component nesting limit')
++    const ref = node.getAttribute('p:path')
++    if (ref) path = ref.replace(/^\//, '')
++    const id = node.getAttribute('objectid')
++    if (!/^\d+$/.test(id)) throw Error('Invalid ID')
++    const object = get(path).querySelector('object[id="' + id + '"]')
++    if (!object) throw Error('Missing geometry')
++    const group = new T.Group()
++    group.applyMatrix4(matrix(node))
++    parent.add(group)
++    for (const c of object.querySelectorAll('components > component'))
++      build(c, group, path, owner, tool, depth + 1)
++    const data = object.querySelector('mesh')
++    if (!data) return
++    const part = owner?.querySelector('part[id="' + id + '"]')
++    if (part?.getAttribute('subtype') && part.getAttribute('subtype') !== 'normal_part') return
++    const filament = Number(assignment(part, 'extruder')) || tool || 1
++    const points = data.querySelectorAll('vertex'),
++      faces = data.querySelectorAll('triangle')
++    vertices += points.length
++    if (vertices > 3000000) throw Error('Preview size limit')
++    const positions = new Float32Array(points.length * 3),
++      indices = new Uint32Array(faces.length * 3)
++    points.forEach((v, i) =>
++      ['x', 'y', 'z'].forEach((k, j) => {
++        positions[3 * i + j] = Number(v.getAttribute(k))
++      })
++    )
++    faces.forEach((f, i) =>
++      ['v1', 'v2', 'v3'].forEach((k, j) => {
++        indices[3 * i + j] = Number(f.getAttribute(k))
++      })
++    )
++    const geometry = new T.BufferGeometry()
++    geometry.setAttribute('position', new T.BufferAttribute(positions, 3))
++    geometry.setIndex(new T.BufferAttribute(indices, 1))
++    geometry.computeVertexNormals()
++    group.add(
++      new T.Mesh(
++        geometry,
++        new T.MeshStandardMaterial({
++          color: tools[filament - 1]?.color || '#bbb',
++          side: T.DoubleSide,
++        })
++      )
++    )
++  }
++  const group = new T.Group()
++  for (const node of get(root).querySelectorAll('build > item')) {
++    const id = node.getAttribute('objectid')
++    if (selected.size && !selected.has(id)) continue
++    const owner = meta?.querySelector('object[id="' + id + '"]')
++    build(node, group, root, owner, Number(assignment(owner, 'extruder')), 0)
++  }
++  if (!vertices) throw Error('No printable geometry')
++  if (plate > 1) {
++    const center = new T.Box3().setFromObject(group).getCenter(new T.Vector3())
++    group.position.set(110 - center.x, 110 - center.y, 0)
++  }
++  return group
++}
+diff --git a/frontend/src/pages.js b/frontend/src/pages.js
+index 2b21fb3..992e6a3 100644
+--- a/frontend/src/pages.js
++++ b/frontend/src/pages.js
+@@ -68,6 +68,7 @@ import { EmbeddedChatV10Page, EmbeddedChatV12Page } from '@src/views/jusprin'
+   ]
+ 
+ const components = {
++  SlicingPage: () => import('@src/views/SlicingPage.vue'),
+   NewOctoPrintTunnelPage,
+   OctoPrintTunnelPage,
+   PrintShotFeedbackApp,
+diff --git a/frontend/src/views/GCodeFoldersPage.vue b/frontend/src/views/GCodeFoldersPage.vue
+index 69abf06..91a379e 100644
+--- a/frontend/src/views/GCodeFoldersPage.vue
++++ b/frontend/src/views/GCodeFoldersPage.vue
+@@ -191,6 +191,7 @@
+ 
+     <!-- Page content -->
+     <template #content>
++      <a v-if="slicing && !isPopup" class="btn btn-primary m-2" href="/slicing/">Slice a model</a>
+       <b-container>
+         <b-row>
+           <b-col>
+@@ -291,7 +292,7 @@ import {
+   normalizedPrinter,
+   PrintStatus,
+ } from '@src/lib/normalizers'
+-import { user } from '@src/lib/page-context'
++import { user, pageContext } from '@src/lib/page-context'
+ import SearchInput from '@src/components/SearchInput.vue'
+ import { getCsrfFromDocument } from '@src/lib/utils'
+ import NewFolderModal from '@src/components/g-codes/NewFolderModal.vue'
+@@ -376,6 +377,7 @@ export default {
+   data() {
+     return {
+       PrintStatus,
++      slicing: pageContext().slicing,
+       csrf: null,
+       user: null,
+       loading: false,
+diff --git a/frontend/src/views/SlicingPage.vue b/frontend/src/views/SlicingPage.vue
+new file mode 100644
+index 0000000..61119df
+--- /dev/null
++++ b/frontend/src/views/SlicingPage.vue
+@@ -0,0 +1,1032 @@
++<template>
++  <page-layout>
++    <template #topBarLeft><strong>Slice a model</strong></template>
++    <template #topBarRight><a href="/printers/">Monitor printers</a></template>
++    <template #content>
++      <div class="studio">
++        <header>
++          <div>
++            <small
++              >JusPrin 2 · Local slicing ·
++              <a
++                href="https://github.com/carter-scramlin/umbrel-cloud-store/tree/feature/obico-jusprin/scripts/obico-jusprin"
++                target="_blank"
++                rel="noopener noreferrer"
++                >Source</a
++              ></small
++            >
++            <h3>{{ job ? 'Review print' : 'Prepare plate' }}</h3>
++          </div>
++          <button class="btn btn-primary" @click="$refs.file.click()">+ Import</button>
++          <input
++            ref="file"
++            hidden
++            type="file"
++            multiple
++            accept=".stl,.3mf,.stp,.step"
++            @change="upload"
++          />
++        </header>
++        <div v-if="error" class="alert alert-warning" role="alert">
++          {{ error }} <button class="close" @click="error = ''">×</button>
++        </div>
++        <div v-if="notice" class="alert alert-info">{{ notice }}</div>
++        <div class="layout-grid">
++          <section>
++            <div class="stage">
++              <div ref="canvas" class="viewport"></div>
++              <div class="caption">AD5X · 220 × 220 mm</div>
++              <div v-if="!objects.length" class="empty">
++                <i class="mdi mdi-cube-outline"></i><b>Add a model to begin</b
++                ><span>STL, 3MF or STEP</span>
++              </div>
++            </div>
++            <div v-if="layers && job" class="row-line">
++              <span>Layer {{ layer }} / {{ layers }}</span>
++              <input
++                aria-label="Layer"
++                type="range"
++                min="1"
++                :max="layers"
++                v-model.number="layer"
++                @input="plate.layer(layer)"
++              />
++            </div>
++            <template v-if="!job && current && !foreign">
++              <div class="row-line">
++                <select v-model.number="index" aria-label="Active object">
++                  <option v-for="(obj, i) in objects" :value="i" :key="i">
++                    {{ i + 1 }} · {{ obj.name }}
++                  </option>
++                </select>
++                <button @click="duplicate">Duplicate</button
++                ><button @click="arrange">Arrange</button><button @click="remove">Remove</button>
++              </div>
++              <div class="fields">
++                <label v-for="axis in ['x', 'y']" :key="axis"
++                  >{{ axis.toUpperCase() }} mm<input type="number" v-model.number="current[axis]"
++                /></label>
++                <label
++                  >Scale<input type="number" min=".01" step=".1" v-model.number="current.scale"
++                /></label>
++                <label v-for="(a, i) in current.rotation" :key="i"
++                  >Rotate {{ 'XYZ'[i] }}°<input
++                    type="number"
++                    step="15"
++                    v-model.number="current.rotation[i]"
++                /></label>
++              </div>
++              <label
++                >Object filament<select v-model.number="current.tool">
++                  <option v-for="(t, i) in tools" :value="i" :key="i">
++                    {{ i + 1 }} · {{ t.material }} {{ t.color }}
++                  </option>
++                </select></label
++              >
++            </template>
++            <div v-if="objects.length && !job" class="row-line">
++              <button @click="reset">Clear plate</button>
++              <button :disabled="!history.length" @click="undo">Undo</button>
++              <button :disabled="!future.length" @click="redo">Redo</button>
++            </div>
++            <details :open="!objects.length">
++              <summary>Model library · {{ projects.length }}</summary>
++              <div v-for="p in projects" :key="p.id" class="record">
++                <button @click="add(p)" :disabled="p.state !== 'done'">{{ p.request.name }}</button>
++                <small>{{ p.error || (p.state === 'done' ? 'Add to plate' : p.state) }}</small>
++              </div>
++              <p class="sources">
++                <a
++                  v-for="s in sources"
++                  :key="s.name"
++                  :href="s.url"
++                  target="_blank"
++                  rel="noopener noreferrer"
++                  >{{ s.name }} ↗</a
++                >
++              </p>
++            </details>
++            <details>
++              <summary>Saved slices · {{ jobs.length }}</summary>
++              <div v-for="j in jobs" :key="j.id" class="record">
++                <button @click="open(j)">{{ j.request.objects[0].name }}</button
++                ><small>{{ j.state }}</small>
++              </div>
++            </details>
++          </section>
++          <aside>
++            <h5>FlashForge AD5X</h5>
++            <div class="record">
++              <span
++                >{{ status.state || (profile.printer ? 'Offline' : 'Not paired') }} · 0.4 mm</span
++              ><button @click="refreshPrinter">Refresh</button>
++            </div>
++            <details v-if="profile.admin">
++              <summary>LAN connection</summary>
++              <label>Printer IP<input v-model.trim="host" /></label>
++              <label
++                >LAN access code<input type="password" autocomplete="off" v-model="code"
++              /></label>
++              <div class="row-line">
++                <button @click="discover">Discover</button><button @click="connect">Connect</button>
++              </div>
++              <button v-for="ip in devices" :key="ip" @click="host = ip">{{ ip }}</button>
++            </details>
++            <div v-if="status.state">
++              <button v-if="status.uncertain" @click="resolve">Check previous transfer</button>
++              <small
++                >Nozzle {{ status.nozzle }} °C · Bed {{ status.bed }} °C · {{ status.progress }}% ·
++                {{ status.minutes }} min</small
++              >
++              <p v-if="status.error" class="text-danger">Printer error {{ status.error }}</p>
++              <details v-if="status.camera" @toggle="camera = $event.target.open">
++                <summary>Live camera</summary>
++                <img
++                  v-if="camera"
++                  :src="cameraSrc"
++                  alt="AD5X camera"
++                  width="100%"
++                  @load="nextFrame"
++                  @error="camera = false"
++                />
++              </details>
++              <div class="slots">
++                <div v-for="s in status.slots" :key="s.id">
++                  <i :style="{ background: s.color }"></i>{{ s.id }} ·
++                  {{ s.present ? s.material || '?' : 'Empty' }} {{ s.active ? '●' : '' }}
++                </div>
++              </div>
++            </div>
++            <template v-if="!job">
++              <label v-if="foreign"
++                >Project plate<select v-model.number="plateNumber">
++                  <option v-for="n in foreign.plates" :key="n">{{ n }}</option>
++                </select></label
++              >
++              <h6>Filament</h6>
++              <div v-for="(t, i) in tools" :key="i" class="row-line">
++                <input type="color" v-model="t.color" :aria-label="'Tool ' + i + ' color'" />
++                <select v-model="t.material" aria-label="Filament">
++                  <option v-for="m in profile.materials" :key="m">{{ m }}</option>
++                </select>
++                <button v-if="tools.length > 1 && i === tools.length - 1" @click="removeTool">
++                  ×
++                </button>
++              </div>
++              <button v-if="tools.length < 4" @click="addTool">+ Filament</button>
++              <label
++                >Print profile<select v-model="quality" @change="settings.layer_height = quality">
++                  <option v-for="q in profile.quality" :key="q" :value="q">
++                    {{ q }} mm · {{ q === '0.24' ? 'Draft' : 'Standard' }}
++                  </option>
++                </select></label
++              >
++              <label
++                >Infill %<input
++                  type="number"
++                  min="0"
++                  max="100"
++                  v-model.number="settings.sparse_infill_density"
++              /></label>
++              <label
++                >Supports<select v-model="support">
++                  <option value="off">Off</option>
++                  <option value="normal(auto)">Normal</option>
++                  <option value="tree(auto)">Tree</option>
++                </select></label
++              >
++              <details>
++                <summary>Advanced settings</summary>
++                <label v-for="(title, key) in numbers" :key="key"
++                  >{{ title
++                  }}<input
++                    type="number"
++                    v-model.number="settings[key]"
++                    :step="key === 'layer_height' ? 0.01 : 1"
++                /></label>
++                <label v-for="(options, key) in selects" :key="key"
++                  >{{ options[0]
++                  }}<select v-model="settings[key]">
++                    <option v-for="v in options.slice(1)" :key="v" :value="v">
++                      {{ v.replace(/_/g, ' ') }}
++                    </option>
++                  </select></label
++                >
++                <label
++                  ><input
++                    type="checkbox"
++                    true-value="1"
++                    false-value="0"
++                    v-model="settings.enable_prime_tower"
++                  />
++                  Prime tower</label
++                >
++                <template v-if="tools.length > 1"
++                  ><label
++                    ><input type="checkbox" v-model="manualFlush" /> Set flushing volumes
++                    (mm³)</label
++                  >
++                  <div v-if="manualFlush" class="fields">
++                    <label v-for="(v, i) in flush" :key="i"
++                      >{{ Math.floor(i / tools.length) + 1 }} → {{ (i % tools.length) + 1
++                      }}<input
++                        type="number"
++                        :disabled="i % (tools.length + 1) === 0"
++                        v-model.number="flush[i]"
++                    /></label>
++                  </div>
++                </template>
++              </details>
++              <button
++                class="btn btn-primary btn-block"
++                @click="slice"
++                :disabled="busy || !objects.length || !profile.healthy"
++              >
++                {{ profile.healthy ? 'Slice on Umbrel' : 'Waiting for worker' }}
++              </button>
++              <button v-if="canNotify" @click="enableNotifications">
++                Notify me when slicing finishes
++              </button>
++            </template>
++            <template v-else>
++              <div v-if="active">
++                <p>{{ job.state }} · {{ job.progress || 0 }}%</p>
++                <progress max="100" :value="job.progress || 0"></progress
++                ><button @click="cancel">Cancel slice</button>
++              </div>
++              <p v-else-if="!job.summary">{{ job.error || job.state }}</p>
++              <template v-if="job.summary">
++                <h4>
++                  {{ Math.ceil(job.summary.time / 60) }} min · {{ job.summary.weight.toFixed(2) }} g
++                </h4>
++                <details open>
++                  <summary>Filament usage</summary>
++                  <div v-for="f in job.summary.filaments" :key="f.id">
++                    <b>Filament {{ f.id }} · {{ (f.length / 1000).toFixed(2) }} m</b>
++                    <div
++                      v-for="k in ['model', 'support', 'flush', 'prime_tower']"
++                      :key="k"
++                      class="record"
++                    >
++                      <span>{{ k.replace('_', ' ') }}</span
++                      ><span>{{ f[k] ? f[k].weight.toFixed(2) + ' g' : '—' }}</span>
++                    </div>
++                  </div>
++                </details>
++                <p v-for="(w, i) in job.warnings" :key="i" class="text-warning">
++                  {{ w.message || w }}
++                </p>
++                <div class="row-line">
++                  <a :href="base + 'jobs/' + job.id + '/project/'">Save 3MF</a
++                  ><a :href="base + 'jobs/' + job.id + '/preview/'">G-code</a>
++                </div>
++                <template v-if="status.slots">
++                  <h6>Match to IFS</h6>
++                  <label v-for="t in job.tools" :key="t.toolId"
++                    ><i :style="{ background: t.color }"></i> {{ t.material }} · T{{ t.toolId }}
++                    <select v-model="slots[t.toolId]" @change="review = null">
++                      <option :value="null">Auto</option>
++                      <option
++                        v-for="s in status.slots"
++                        :key="s.id"
++                        :value="s.id"
++                        :disabled="!s.present || s.material.toUpperCase() !== t.material"
++                      >
++                        Slot {{ s.id }} · {{ s.material }} {{ s.color }}
++                      </option>
++                    </select>
++                  </label>
++                  <label
++                    ><input type="checkbox" v-model="leveling" @change="review = null" /> Level bed
++                    before printing</label
++                  >
++                  <label
++                    ><input type="checkbox" v-model="nozzle" @change="review = null" /> 0.4 mm
++                    nozzle installed</label
++                  >
++                  <button @click="prepare" :disabled="!nozzle || busy">
++                    Check printer and mapping
++                  </button>
++                  <div v-if="review">
++                    <div v-for="m in review.mapping" :key="m.toolId" class="record">
++                      T{{ m.toolId }} <i :style="{ background: m.toolMaterialColor }"></i> → Slot
++                      {{ m.slotId }} <i :style="{ background: m.slotMaterialColor }"></i>
++                    </div>
++                    <button v-if="review.actions" class="btn btn-primary" @click="send('START')">
++                      Start print
++                    </button>
++                    <button v-if="review.transfers && !leveling" @click="send('UPLOAD ONLY')">
++                      Upload only
++                    </button>
++                    <p v-if="!review.actions">Physical starts disabled</p>
++                  </div>
++                </template>
++              </template>
++              <button v-if="!active" @click="edit">Back to plate</button>
++            </template>
++          </aside>
++        </div>
++      </div>
++    </template>
++  </page-layout>
++</template>
++<script>
++import PageLayout from '@src/components/PageLayout'
++import api from '@src/lib/axios-csrf'
++import { user } from '@src/lib/page-context'
++import { Plate } from '@src/lib/plate'
++
++const base = '/api/v1/slicing/'
++const initial = () => ({
++  objects: [],
++  tools: [{ color: '#24a7a6', material: 'PLA' }],
++  index: 0,
++  quality: '0.20',
++  plateNumber: 1,
++  manualFlush: false,
++  flush: [],
++  support: 'off',
++  settings: {
++    layer_height: 0.2,
++    sparse_infill_density: 15,
++    sparse_infill_pattern: 'crosshatch',
++    wall_loops: 2,
++    brim_type: 'auto_brim',
++    outer_wall_speed: 200,
++    inner_wall_speed: 300,
++    fuzzy_skin: 'disabled_fuzzy',
++    enable_prime_tower: '1',
++    print_sequence: 'by layer',
++  },
++})
++export default {
++  components: { PageLayout },
++  data: () => ({
++    ...initial(),
++    base,
++    projects: [],
++    jobs: [],
++    job: null,
++    profile: {},
++    status: {},
++    busy: false,
++    error: '',
++    notice: '',
++    devices: [],
++    host: '10.0.0.42',
++    code: '',
++    slots: {},
++    canNotify: window.isSecureContext && window.Notification?.permission === 'default',
++    review: null,
++    nozzle: false,
++    leveling: false,
++    camera: false,
++    cameraSrc: base + 'camera/',
++    layers: 0,
++    layer: 1,
++    history: [],
++    future: [],
++    sources: [
++      { name: 'Printables', url: 'https://www.printables.com/' },
++      { name: 'Thingiverse', url: 'https://www.thingiverse.com/' },
++      { name: 'MakerWorld', url: 'https://makerworld.com/' },
++    ],
++    numbers: {
++      layer_height: 'Layer height (mm)',
++      wall_loops: 'Walls',
++      outer_wall_speed: 'Outer wall (mm/s)',
++      inner_wall_speed: 'Inner wall (mm/s)',
++    },
++    selects: {
++      sparse_infill_pattern: [
++        'Pattern',
++        'crosshatch',
++        'grid',
++        'gyroid',
++        'rectilinear',
++        'honeycomb',
++        'cubic',
++        'adaptivecubic',
++      ],
++      brim_type: ['Brim', 'auto_brim', 'no_brim', 'outer_only'],
++      fuzzy_skin: ['Fuzzy skin', 'disabled_fuzzy', 'external', 'all', 'none'],
++      print_sequence: ['Sequence', 'by layer', 'by object'],
++    },
++  }),
++  computed: {
++    current() {
++      return this.objects[this.index]
++    },
++    foreign() {
++      return this.current && this.current.plates ? this.current : null
++    },
++    active() {
++      return this.job && ['running', 'queued'].includes(this.job.state)
++    },
++    snapshot() {
++      return JSON.stringify(Object.fromEntries(Object.keys(initial()).map((k) => [k, this[k]])))
++    },
++  },
++  watch: {
++    snapshot(next, old) {
++      if (!this.restoring && !this.job) {
++        this.history.push(old)
++        this.history = this.history.slice(-30)
++        this.future = []
++      }
++      this.restoring = false
++      if (!this.job) {
++        try {
++          localStorage.setItem(this.key, next)
++        } catch (e) {
++          this.notice = 'Browser autosave unavailable'
++        }
++        this.renderPlate()
++      }
++    },
++  },
++  async mounted() {
++    this.key = 'obico.plate.' + user().id
++    this.models = new Map()
++    try {
++      this.plate = new Plate(this.$refs.canvas)
++    } catch (e) {
++      this.error = '3D preview needs WebGL 2. Check browser graphics support.'
++    }
++    await this.guard(async () => {
++      await this.load()
++      const saved = localStorage.getItem(this.key)
++      if (saved) {
++        const draft = JSON.parse(saved)
++        await this.fetchModels(draft.objects)
++        this.restore(saved)
++      }
++      const latest = this.jobs.find((j) => ['running', 'queued'].includes(j.state))
++      if (latest) await this.resume(latest)
++    })
++    this.timer = setInterval(
++      () =>
++        this.poll().catch(() => {
++          this.notice = 'Reconnecting to Obico…'
++        }),
++      3000
++    )
++    if (this.profile.printer) this.refreshPrinter()
++  },
++  beforeDestroy() {
++    clearInterval(this.timer)
++    clearTimeout(this.frameTimer)
++    this.socket?.close()
++    this.plate?.dispose()
++  },
++  methods: {
++    async guard(fn) {
++      if (this.busy) return
++      this.error = ''
++      this.notice = ''
++      this.busy = true
++      try {
++        await fn()
++      } catch (e) {
++        this.error = e.response?.data?.error || e.message || 'Unable to complete operation'
++      } finally {
++        this.busy = false
++      }
++    },
++    restore(snapshot) {
++      this.restoring = true
++      Object.assign(this, JSON.parse(snapshot))
++    },
++    undo() {
++      this.future.push(this.snapshot)
++      this.restore(this.history.pop())
++    },
++    redo() {
++      this.history.push(this.snapshot)
++      this.restore(this.future.pop())
++    },
++    async load() {
++      const [profile, projects, jobs] = await Promise.all(
++        ['profiles', 'projects', 'jobs'].map((k) => api.get(base + k + '/'))
++      )
++      this.profile = profile.data
++      this.projects = projects.data.items
++      this.jobs = jobs.data.items
++    },
++    async poll() {
++      if (this.busy) return
++      if (this.active) {
++        const { data } = await api.get(base + 'jobs/' + this.job.id + '/')
++        await this.update(data)
++      } else if (
++        !this.profile.healthy ||
++        this.projects.some((p) => ['queued', 'running'].includes(p.state))
++      )
++        await this.load()
++      if (this.profile.printer) {
++        try {
++          this.status = (await api.get(base + 'ifs/')).data
++        } catch (e) {
++          this.status = {}
++          this.review = null
++        }
++      }
++    },
++    refreshPrinter() {
++      return this.guard(async () => {
++        if (!this.profile.printer) {
++          await this.load()
++          return
++        }
++        this.review = null
++        this.status = {}
++        this.status = (await api.get(base + 'ifs/')).data
++      })
++    },
++    resolve() {
++      if (
++        window.confirm(
++          'Have you checked the printer and confirmed that the previous transfer is no longer active?'
++        )
++      )
++        this.guard(async () => {
++          await api.post(base + 'resolve/', { confirm: 'CHECKED' })
++          this.review = null
++        })
++    },
++    discover() {
++      return this.guard(async () => {
++        this.devices = (await api.post(base + 'discover/')).data.devices
++        if (!this.devices.length)
++          this.notice = 'No discovery reply. Enter the LAN address manually.'
++      })
++    },
++    connect() {
++      return this.guard(async () => {
++        try {
++          await api.post(base + 'connect/', { host: this.host, code: this.code })
++          await this.load()
++          this.status = (await api.get(base + 'ifs/')).data
++        } finally {
++          this.code = ''
++        }
++      })
++    },
++    nextFrame() {
++      clearTimeout(this.frameTimer)
++      if (this.camera)
++        this.frameTimer = setTimeout(() => {
++          this.cameraSrc = base + 'camera/?t=' + Date.now()
++        }, 500)
++    },
++    async fetchModels(objects) {
++      for (const o of objects) {
++        if (this.models.has(o.project)) continue
++        const { data } = await api.get(base + 'projects/' + o.project + '/model/', {
++          responseType: 'arraybuffer',
++        })
++        this.models.set(o.project, { raw: data, project: !!o.plates })
++      }
++    },
++    renderPlate() {
++      try {
++        this.plate?.show(this.objects, this.tools, this.models, this.plateNumber)
++      } catch (e) {
++        this.error = 'Could not draw this model. Check the project in JusPrin.'
++      }
++    },
++    reset() {
++      Object.assign(this, initial())
++      this.job = null
++      this.review = null
++      this.notice = ''
++      this.renderPlate()
++    },
++    upload(event) {
++      const files = Array.from(event.target.files)
++      event.target.value = ''
++      return this.guard(async () => {
++        if (this.active) throw Error('Wait for the current slice or cancel it first.')
++        for (const file of files) {
++          this.notice = 'Importing ' + file.name + '…'
++          const body = new FormData()
++          body.append('file', file)
++          const { data } = await api.post(base + 'projects/', body)
++          for (let i = 0; i < 60; i++) {
++            await new Promise((resolve) => setTimeout(resolve, 900))
++            await this.load()
++            const p = this.projects.find((p) => p.id === data.id)
++            if (p?.state === 'failed') throw Error(p.error)
++            if (p?.state === 'done') {
++              this.notice = ''
++              await this.place(p)
++              break
++            }
++          }
++        }
++      })
++    },
++    add(p) {
++      return this.guard(() => this.place(p))
++    },
++    async place(p) {
++      if (this.active) throw Error('A slice is running.')
++      if (this.foreign || p.plates || this.job) this.reset()
++      const obj = {
++        project: p.id,
++        name: p.request.name,
++        plates: p.plates,
++        size: p.size,
++        rotation: [0, 0, 0],
++        scale: 1,
++        x: 110,
++        y: 110,
++        tool: 0,
++      }
++      await this.fetchModels([obj])
++      if (p.plates) {
++        if (p.tools.length) this.tools = p.tools
++        const s = p.settings
++        for (const k in this.settings) {
++          if (k in s) this.settings[k] = Array.isArray(s[k]) ? s[k][0] : s[k]
++        }
++        this.settings.sparse_infill_density = parseFloat(this.settings.sparse_infill_density)
++        this.support = s.enable_support === '1' ? s.support_type : 'off'
++        if (s.flush_volumes_matrix?.length === this.tools.length ** 2) {
++          this.flush = s.flush_volumes_matrix.map(Number)
++          this.manualFlush = true
++        }
++        this.notice = p.note
++      }
++      this.objects.push(obj)
++      this.index = this.objects.length - 1
++      if (this.objects.length > 1) this.arrange()
++    },
++    addTool() {
++      this.tools.push({
++        material: 'PLA',
++        color: ['#24a7a6', '#ee704d', '#8271ce', '#edc345'][this.tools.length],
++      })
++      this.resizeFlush()
++    },
++    removeTool() {
++      this.tools.pop()
++      this.objects.forEach((o) => {
++        if (o.tool >= this.tools.length) o.tool = 0
++      })
++      this.resizeFlush()
++    },
++    resizeFlush() {
++      const n = this.tools.length
++      this.flush = Array.from({ length: n * n }, (_, i) => (i % (n + 1) ? 280 : 0))
++      this.manualFlush = false
++    },
++    duplicate() {
++      this.objects.push(JSON.parse(JSON.stringify(this.current)))
++      this.index = this.objects.length - 1
++      this.arrange()
++    },
++    remove() {
++      this.objects.splice(this.index, 1)
++      this.index = 0
++    },
++    arrange() {
++      let x = 5,
++        y = 5,
++        h = 0
++      for (const o of this.objects) {
++        const size = Math.ceil(Math.hypot(...o.size) * o.scale)
++        if (x + size > 215) {
++          x = 5
++          y += h + 6
++          h = 0
++        }
++        if (y + size > 215 || size > 210) {
++          this.error =
++            'Cannot fit all objects automatically. Reduce the scale or position manually.'
++          return
++        }
++        o.x = x + size / 2
++        o.y = y + size / 2
++        x += size + 6
++        h = Math.max(h, size)
++      }
++    },
++    slice() {
++      return this.guard(async () => {
++        const settings = { ...this.settings, enable_support: this.support === 'off' ? '0' : '1' }
++        if (this.support !== 'off') settings.support_type = this.support
++        if (this.manualFlush && this.tools.length > 1) settings.flush_volumes_matrix = this.flush
++        const request = {
++          objects: this.objects,
++          quality: this.quality,
++          tools: this.tools,
++          plate: this.plateNumber,
++          settings,
++          draft: JSON.parse(this.snapshot),
++        }
++        const { data } = await api.post(base + 'jobs/', request)
++        this.job = { ...data, request }
++        this.review = null
++        this.slots = {}
++        this.layers = 0
++        this.listen()
++      })
++    },
++    listen() {
++      this.socket?.close()
++      const id = this.job.id
++      this.socket = new WebSocket(
++        (location.protocol === 'https:' ? 'wss://' : 'ws://') +
++          location.host +
++          '/ws/slicing/' +
++          id +
++          '/'
++      )
++      this.socket.onmessage = (e) => {
++        if (this.job?.id === id) this.guard(() => this.update(JSON.parse(e.data)))
++      }
++    },
++    async enableNotifications() {
++      try {
++        const result = await Notification.requestPermission()
++        this.canNotify = result === 'default'
++        this.notice =
++          result === 'granted'
++            ? 'Keep this tab open for slice notifications.'
++            : 'Slice status is available here.'
++      } catch {
++        this.canNotify = false
++      }
++    },
++    async update(data) {
++      if (!this.active || this.job.id !== data.id) return
++      this.job = { ...this.job, ...data }
++      if (!this.active) {
++        this.notice =
++          data.state === 'done'
++            ? 'Slice complete. Review the toolpaths and filament assignments.'
++            : 'Slice ' + data.state
++        if (window.Notification && Notification.permission === 'granted') {
++          try {
++            new Notification(this.notice)
++          } catch {
++            // Some Android browsers only support service worker notifications.
++          }
++        }
++        await this.load()
++        if (data.state === 'done') await this.showPreview()
++      }
++    },
++    cancel() {
++      this.guard(async () => {
++        await api.post(base + 'jobs/' + this.job.id + '/cancel/', {})
++      })
++    },
++    open(j) {
++      if (!this.active) this.guard(() => this.resume(j))
++    },
++    async resume(j) {
++      await this.fetchModels(j.request.objects)
++      this.job = j
++      this.review = null
++      this.slots = {}
++      this.layers = 0
++      if (j.request.draft) this.restore(JSON.stringify(j.request.draft))
++      this.renderPlate()
++      if (this.active) this.listen()
++      else if (j.summary) await this.showPreview()
++    },
++    async showPreview() {
++      const id = this.job.id
++      const { data } = await api.get(base + 'jobs/' + id + '/preview/', { responseType: 'text' })
++      if (this.job?.id === id && this.plate)
++        this.layers = this.layer = this.plate.preview(data, this.tools)
++    },
++    edit() {
++      this.job = null
++      this.layers = 0
++      this.notice = ''
++      this.renderPlate()
++    },
++    payload() {
++      return {
++        printer: this.profile.printer,
++        slots: this.slots,
++        nozzle: this.nozzle ? '0.4' : '',
++        leveling: this.leveling,
++      }
++    },
++    prepare() {
++      return this.guard(async () => {
++        this.review = null
++        this.review = (
++          await api.post(base + 'jobs/' + this.job.id + '/prepare/', this.payload())
++        ).data
++      })
++    },
++    send(confirm) {
++      if (
++        !window.confirm(
++          confirm === 'START'
++            ? 'Start printing on the AD5X now? Confirm the bed is clear and the selected spools are loaded.'
++            : 'Transfer the file without starting the printer?'
++        )
++      )
++        return
++      this.guard(async () => {
++        const ticket = this.review.ticket
++        this.review = null
++        await api.post(base + 'jobs/' + this.job.id + '/print/', {
++          ...this.payload(),
++          ticket,
++          confirm,
++        })
++        this.notice = 'Printer accepted the request. Check Monitor printers for live status.'
++      })
++    },
++  },
++}
++</script>
++<style scoped>
++.studio {
++  width: 100%;
++  max-width: 1340px;
++  margin: auto;
++  padding: 22px 3% 70px;
++  text-align: left;
++}
++header,
++.record,
++.row-line,
++.sources {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-wrap: wrap;
++  margin: 10px 0;
++}
++header,
++.record {
++  justify-content: space-between;
++}
++header {
++  margin: 0 0 20px;
++}
++h3 {
++  margin: 4px 0;
++  font-weight: 650;
++}
++h6 {
++  margin-top: 18px;
++}
++small {
++  opacity: 0.78;
++}
++.layout-grid {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(300px, 32%);
++  gap: 24px;
++}
++aside {
++  padding: 18px;
++  border: 1px solid #8695a747;
++  border-radius: 14px;
++  align-self: start;
++}
++.stage {
++  isolation: isolate;
++  position: relative;
++  background: radial-gradient(ellipse at 50% 40%, #324d61, #142637);
++  border-radius: 14px;
++  height: clamp(370px, 60vh, 740px);
++  overflow: hidden;
++  color: white;
++}
++.viewport,
++.empty {
++  position: absolute;
++  inset: 0;
++}
++.empty {
++  pointer-events: none;
++  display: grid;
++  align-content: center;
++  justify-items: center;
++  background: #16283b91;
++  text-shadow: 0 1px 8px #152538;
++}
++.empty i {
++  font-size: 38px;
++}
++.caption {
++  position: absolute;
++  bottom: 12px;
++  left: 16px;
++  font-size: 12px;
++  pointer-events: none;
++}
++.fields,
++.slots {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 8px;
++}
++.slots {
++  grid-template-columns: repeat(2, 1fr);
++  margin: 10px 0;
++  font-size: 0.85rem;
++}
++label {
++  display: block;
++  font-size: 0.88rem;
++  margin: 12px 0;
++}
++button:not(.btn):not(.close),
++select,
++input:not([type='checkbox']):not([type='range']) {
++  color: inherit;
++  border: 1px solid #8695a770;
++  background: transparent;
++  border-radius: 8px;
++  padding: 8px;
++  min-width: 0;
++  max-width: 100%;
++}
++button:disabled {
++  opacity: 0.55;
++}
++button:hover {
++  border-color: #149b9c !important;
++}
++option {
++  color: #253748;
++  background: white;
++}
++label select,
++label input:not([type='checkbox']),
++progress {
++  display: block;
++  width: 100%;
++  margin-top: 4px;
++}
++input[type='color'] {
++  height: 40px;
++  width: 46px;
++  padding: 2px !important;
++}
++.row-line select,
++.row-line input[type='range'] {
++  flex: 1;
++}
++.slots i,
++label i,
++.record i {
++  display: inline-block;
++  width: 16px;
++  height: 16px;
++  border-radius: 50%;
++  margin-right: 6px;
++  border: 1px solid #8394a9;
++  vertical-align: middle;
++}
++details {
++  border-top: 1px solid #8495a744;
++  margin: 14px 0;
++  padding-top: 14px;
++}
++summary {
++  font-weight: 600;
++  cursor: pointer;
++}
++.record button {
++  overflow-wrap: anywhere;
++  text-align: left;
++}
++@media (max-width: 820px) {
++  .studio {
++    padding: 12px 12px 80px;
++  }
++  .layout-grid {
++    grid-template-columns: 100%;
++    gap: 10px;
++  }
++  .stage {
++    height: 40vh;
++    min-height: 255px;
++  }
++  h3 {
++    font-size: 1.25rem;
++  }
++  aside {
++    padding: 12px;
++  }
++  .fields {
++    gap: 5px;
++  }
++  input,
++  select {
++    font-size: 16px;
++  }
++}
++</style>
+diff --git a/slicing/Dockerfile b/slicing/Dockerfile
+new file mode 100644
+index 0000000..518b817
+--- /dev/null
++++ b/slicing/Dockerfile
+@@ -0,0 +1,10 @@
++FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
++WORKDIR /opt
++ENV HOME=/tmp OPENBLAS_NUM_THREADS=1
++COPY --chmod=0644 worker.py engine.py test_engine.py ./
++RUN apt-get update && apt-get install -y --no-install-recommends curl libwebkit2gtk-4.1-0 libmspack0t64 libgl1 libglu1-mesa libgomp1 libxss1 libgtk-3-0 libnss3 libsecret-1-0 libnotify4 libasound2t64 libwayland-egl1 libspnav0 libopenjp2-7 libtiff6 libxkbcommon0 libegl1 libdbus-1-3 libxtst6 libavformat61 libswscale8 libsm6 && rm -rf /var/lib/apt/lists/* \
++ && curl -fsSL --retry 3 https://github.com/TheSpaghettiDetective/JusPrin/releases/download/jusprin/v2.1.4/JusPrin_Linux_AppImage_Ubuntu2404_V2.1.4.AppImage -o jp.bin && echo '9066a1cd7de912fa3aecedff11bf696d746c0aeee0e0240377edbf76a5c976c3  jp.bin' | sha256sum -c && chmod +x jp.bin && ./jp.bin --appimage-extract && mv squashfs-root jp && rm jp.bin && rm -r jp/resources/hms jp/resources/tools jp/resources/web jp/resources/handy_models \
++ && chmod -R a+rX jp && jp/bin/orca-slicer --help >/dev/null && pip install --no-cache-dir cadquery-ocp-novtk==8.0.1.1.0 numpy==1.26.3 trimesh==4.7.4 defusedxml==0.7.1 \
++ && python -c 'import os,unittest; os.setgid(0); os.setuid(10001); unittest.main(module="test_engine",verbosity=2)'
++USER 10001:0
++CMD ["python","/opt/worker.py"]
+diff --git a/slicing/engine.py b/slicing/engine.py
+new file mode 100644
+index 0000000..94271d1
+--- /dev/null
++++ b/slicing/engine.py
+@@ -0,0 +1,400 @@
++"""Headless JusPrin 2.1.4. Only this process parses untrusted geometry."""
++
++import hashlib
++import json
++import math
++import os
++import re
++import subprocess
++import time
++import zipfile
++from pathlib import Path, PurePosixPath
++
++import numpy as np
++import trimesh
++from defusedxml import ElementTree as xml
++
++PROFILES = Path(os.getenv("JP_PROFILES", "/opt/jp/resources/profiles/Flashforge"))
++BINARY = os.getenv("JP_BIN", "/opt/jp/bin/orca-slicer")
++MATERIALS = {
++    "PLA": "PLA Basic",
++    "PETG": "HS PETG",
++    "ABS": "ABS Basic",
++    "ASA": "ASA Basic",
++}
++QUALITY = {"0.16": "Standard", "0.20": "Standard", "0.24": "Draft"}
++SETTINGS = {
++    "layer_height",
++    "sparse_infill_density",
++    "sparse_infill_pattern",
++    "wall_loops",
++    "enable_support",
++    "support_type",
++    "brim_type",
++    "outer_wall_speed",
++    "inner_wall_speed",
++    "fuzzy_skin",
++    "enable_prime_tower",
++    "print_sequence",
++    "flush_volumes_matrix",
++}
++
++
++def require(ok, message):
++    if not ok:
++        raise ValueError(message)
++
++
++def dump(path, obj):
++    path = Path(path)
++    tmp = path.with_suffix(".tmp")
++    tmp.write_text(json.dumps(obj, allow_nan=False))
++    tmp.chmod(0o640)
++    tmp.replace(path)
++    return str(path)
++
++
++def load(path):
++    return json.loads(Path(path).read_text())
++
++
++def preset(kind, name):
++    # Resolve the bundled inheritance chain before passing settings to the CLI.
++    path = next((PROFILES / kind).rglob(name + ".json"))
++    data = load(path)
++    parent = data.pop("inherits", "")
++    return {**(preset(kind, parent) if parent else {}), **data}
++
++
++def project(source, output=None):
++    """Retain model parts, paint and assignment metadata. Never trust project machine code."""
++    with zipfile.ZipFile(source) as z:
++        paths = z.namelist()
++        require(
++            len(paths) <= 1500
++            and len(set(paths)) == len(paths)
++            and sum(i.file_size for i in z.infolist()) <= 384 * 1024**2,
++            "Oversized or ambiguous 3MF",
++        )
++        require("3D/3dmodel.model" in paths, "No editable 3MF model found")
++        cfg = "Metadata/project_settings.config"
++        meta = "Metadata/model_settings.config"
++        for name in paths:
++            require(
++                not name.startswith("/")
++                and ".." not in PurePosixPath(name).parts
++                and not re.search(r"[\\:\x00]", name),
++                "Unsafe 3MF path",
++            )
++        settings = json.loads(z.read(cfg)) if cfg in paths else {}
++        safe = {k: v for k, v in settings.items() if k in SETTINGS}
++        colors = settings.get("filament_colour", [])
++        types = settings.get("filament_type", [])
++        require(
++            isinstance(colors, list) and isinstance(types, list),
++            "Invalid filament list",
++        )
++        tools = [
++            {"color": c, "material": types[i] if i < len(types) else "Unknown"}
++            for i, c in enumerate(colors)
++        ]
++        count = 1
++        if meta in paths:
++            tree = xml.fromstring(z.read(meta))
++            count = max(1, len(tree.findall("plate")))
++            for m in tree.iter("metadata"):
++                key = m.get("key", "")
++                require(
++                    not re.search(
++                        "gcode|post_process|temperature|custom_code", key, re.IGNORECASE
++                    )
++                    or key == "gcode_file",
++                    "Review custom 3MF commands in JusPrin first",
++                )
++        if output:
++            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
++                for name in paths:
++                    if name in ("[Content_Types].xml", "_rels/.rels", meta) or (
++                        name.startswith("3D/") and name.endswith((".model", ".rels"))
++                    ):
++                        raw = z.read(name)
++                        require(
++                            not re.search(
++                                rb'<!DOCTYPE|<!ENTITY|TargetMode="External"',
++                                raw,
++                                re.IGNORECASE,
++                            ),
++                            "External references are not supported",
++                        )
++                        target.writestr(name, raw)
++        return {
++            "tools": tools,
++            "plates": count,
++            "settings": safe,
++            "note": "Imported geometry and material assignments. Review settings. Machine commands and unsupported settings are excluded.",
++        }
++
++
++def inspect(path):
++    src = next(path.glob("source.*"))
++    if src.suffix == ".3mf":
++        return project(src)
++    if src.suffix in (".step", ".stp"):
++        # Same Open Cascade kernel used by JusPrin, via its headless Python bindings.
++        from OCP.BRepMesh import BRepMesh_IncrementalMesh
++        from OCP.IFSelect import IFSelect_RetDone
++        from OCP.STEPControl import STEPControl_Reader
++        from OCP.StlAPI import StlAPI_Writer
++
++        reader = STEPControl_Reader()
++        require(
++            reader.ReadFile(str(src)) == IFSelect_RetDone and reader.TransferRoots(),
++            "STEP has no solids",
++        )
++        shape = reader.OneShape()
++        mesh = BRepMesh_IncrementalMesh(shape, 0.05, False, 0.25, False)
++        src = path / "converted.stl"
++        require(
++            mesh.IsDone() and StlAPI_Writer().Write(shape, str(src)),
++            "STEP tessellation failed",
++        )
++    model = trimesh.load_mesh(src, process=False)
++    require(
++        0 < len(model.faces) <= 3000000 and np.isfinite(model.vertices).all(),
++        "Invalid or oversized mesh",
++    )
++    model.apply_translation(-model.bounding_box.centroid)
++    model.export(path / "view.stl")
++    return {"size": model.extents.tolist()}
++
++
++def number(v, low, high):
++    require(
++        type(v) in (int, float) and low <= v <= high,
++        f"Expected a number from {low} to {high}",
++    )
++    return v
++
++
++def configs(work, options):
++    quality = options["quality"]
++    require(quality in QUALITY, "Select an AD5X 0.4 mm profile")
++    machine = preset("machine", "Flashforge AD5X 0.4 nozzle")
++    process = preset("process", f"{quality}mm {QUALITY[quality]} @FF AD5X")
++    tools = options["tools"]
++    n = len(tools)
++    require(1 <= n <= 4, "Choose one to four IFS materials")
++    filaments = []
++    for i, t in enumerate(tools):
++        require(
++            t["material"] in MATERIALS and re.fullmatch("#[a-fA-F0-9]{6}", t["color"]),
++            "Check material and color",
++        )
++        f = preset("filament", "Flashforge " + MATERIALS[t["material"]] + " @FF AD5X")
++        # JusPrin collapses identical preset names and disables the tower on 3MF reimport.
++        if n > 1:
++            f["name"] += f" (IFS tool {i})"
++        f["filament_colour"] = [t["color"].upper()]
++        filaments.append(dump(work / f"filament{i}.json", f))
++    values = options.get("settings", {})
++    require(values.keys() <= SETTINGS, "Unsupported setting")
++    enums = {
++        "enable_support": ["0", "1"],
++        "support_type": ["normal(auto)", "tree(auto)"],
++        "brim_type": ["no_brim", "outer_only", "auto_brim"],
++        "enable_prime_tower": ["0", "1"],
++        "fuzzy_skin": ["disabled_fuzzy", "none", "external", "all"],
++        "print_sequence": ["by layer", "by object"],
++        "sparse_infill_pattern": [
++            "grid",
++            "gyroid",
++            "rectilinear",
++            "honeycomb",
++            "cubic",
++            "adaptivecubic",
++            "crosshatch",
++        ],
++    }
++    for key, val in values.items():
++        if key == "flush_volumes_matrix":
++            require(
++                isinstance(val, list) and len(val) == n * n,
++                "Check the flushing matrix size",
++            )
++            matrix = [
++                number(float(v), 0 if i // n == i % n else 1, 800)
++                for i, v in enumerate(val)
++            ]
++            require(
++                all(matrix[i * n + i] == 0 for i in range(n)),
++                "Same-tool flush must be zero",
++            )
++            process.update(
++                flush_multiplier=["1"], flush_volumes_matrix=list(map(str, matrix))
++            )
++            continue
++        if key in enums:
++            require(val in enums[key], f"Unsupported {key}")
++        elif key == "sparse_infill_density":
++            val = str(number(float(str(val).rstrip("%")), 0, 100)) + "%"
++        elif key == "wall_loops":
++            val = str(number(int(val), 1, 20))
++        elif key == "layer_height":
++            val = str(number(float(val), 0.08, 0.3))
++        else:
++            val = [str(number(float(val[0] if isinstance(val, list) else val), 5, 300))]
++        process[key] = val
++    return [
++        "--load-settings",
++        dump(work / "machine.json", machine)
++        + ";"
++        + dump(work / "process.json", process),
++        "--load-filaments",
++        ";".join(filaments),
++    ]
++
++
++def inputs(work, options):
++    objects = options["objects"]
++    require(1 <= len(objects) <= 64, "Select 1–64 objects")
++    parts = []
++    for i, obj in enumerate(objects):
++        require(re.fullmatch("[0-9a-f]{32}", obj["project"]), "Invalid source ID")
++        src = work.parent.parent / "projects" / obj["project"]
++        if (src / "source.3mf").exists():
++            require(len(objects) == 1, "Open a 3MF project on its own")
++            info = project(src / "source.3mf", work / "model.3mf")
++            require(
++                len(options["tools"]) >= len(info["tools"]),
++                "Missing imported filament assignment",
++            )
++            plate = number(options.get("plate", 1), 1, info["plates"])
++            return [
++                "--arrange",
++                "0",
++                "--slice",
++                str(plate),
++                str(work / "model.3mf"),
++            ], plate
++        model = trimesh.load_mesh(src / "view.stl", process=False)
++        rotation = [math.radians(number(a, -360, 360)) for a in obj["rotation"]]
++        require(len(rotation) == 3, "Invalid rotation")
++        model.apply_transform(
++            trimesh.transformations.euler_matrix(*rotation, axes="rxyz")
++        )
++        model.apply_scale(number(obj["scale"], 0.001, 100))
++        model.apply_translation(
++            [number(obj["x"], 0, 220), number(obj["y"], 0, 220), -model.bounds[0, 2]]
++        )
++        require(
++            (model.bounds[0] >= -0.001).all() and (model.bounds[1] <= 220.001).all(),
++            "Move the object inside the plate",
++        )
++        path = work / f"part{i}.stl"
++        model.export(path)
++        tool = number(obj["tool"], 0, len(options["tools"]) - 1)
++        parts.append({"path": str(path), "count": 1, "filaments": [tool + 1]})
++    assembly = {
++        "plates": [{"plate_name": "AD5X", "need_arrange": False, "objects": parts}]
++    }
++    return [
++        "--slice",
++        "1",
++        "--load-assemble-list",
++        dump(work / "assembly.json", assembly),
++    ], 1
++
++
++def execute(work, options, progress):
++    args, plate = inputs(work, options)
++    pipe = work / "progress"
++    pipe.unlink(missing_ok=True)
++    os.mkfifo(pipe)
++    cmd = [
++        BINARY,
++        *configs(work, options),
++        "--export-statistics",
++        "--export-3mf",
++        "project.3mf",
++        "--outputdir",
++        str(work),
++        "--pipe",
++        str(pipe),
++        *args,
++    ]
++    with (
++        open(pipe, "r+b", buffering=0) as events,
++        open(work / "engine.log", "wb") as log,
++    ):
++        os.set_blocking(events.fileno(), False)
++        proc = subprocess.Popen(cmd, cwd=work, stdout=log, stderr=log)
++        start = time.monotonic()
++        try:
++            while proc.poll() is None:
++                if (work / "cancel").exists() or time.monotonic() - start > 1800:
++                    raise ValueError("Cancelled or exceeded 30 minute limit")
++                data = events.read(65536) or b""
++                for percent in re.findall(rb'"total_percent"\s*:\s*(\d+)', data):
++                    progress(min(98, int(percent)))
++                time.sleep(0.2)
++        finally:
++            if proc.poll() is None:
++                proc.kill()
++                proc.wait()
++    info = load(work / "result.json") if (work / "result.json").exists() else {}
++    require(
++        proc.returncode == 0 and info.get("return_code") == 0,
++        info.get("error_string")
++        or "JusPrin failed. Check geometry and printer settings.",
++    )
++    gcode = work / f"plate_{plate}.gcode"
++    summary = load(work / f"plate_{plate}.statistics.json")["summary"]
++    require(
++        gcode.is_file() and summary["weight"] > 0 and summary["layer_count"] > 0,
++        "Empty slice",
++    )
++    raw = gcode.read_bytes()
++    require(
++        b"; printer_model = Flashforge AD5X" in raw
++        and b"; manual_filament_change = 0" in raw,
++        "Wrong printer or manual filament profile",
++    )
++    matrix = options.get("settings", {}).get("flush_volumes_matrix")
++    if matrix:
++        match = re.search(rb"^; flush_volumes_matrix = (.*)$", raw, re.MULTILINE)
++        require(
++            match
++            and list(map(float, match[1].split(b","))) == list(map(float, matrix)),
++            "Engine substituted flushing volumes",
++        )
++    used = {int(x) for x in re.findall(rb"^T(\d+)\b", raw, re.MULTILINE)}
++    ids = {f["id"] - 1 for f in summary["filaments"] if f["weight"] > 0}
++    require(
++        ids
++        and ids <= set(range(len(options["tools"])))
++        and (used == ids or (not used and ids == {0})),
++        "Tool changes disagree with usage statistics",
++    )
++    if len(ids) > 1:
++        tower = load(work / "process.json")["enable_prime_tower"]
++        require(
++            b"; enable_prime_tower = " + tower.encode() + b"\n" in raw,
++            "Prime tower setting was not honored",
++        )
++    actual = [dict(options["tools"][i], toolId=i) for i in sorted(ids)]
++    for key, field in [("filament_colour", "color"), ("filament_type", "material")]:
++        match = re.search(rb"^; " + key.encode() + rb" = (.*)$", raw, re.MULTILINE)
++        require(
++            match
++            and [x.upper() for x in match[1].decode().split(";")]
++            == [t[field].upper() for t in options["tools"]],
++            "Engine changed filament assignments",
++        )
++    gcode.replace(work / "print.gcode")
++    return {
++        "summary": summary,
++        "tools": actual,
++        "sha256": hashlib.sha256(raw).hexdigest(),
++        "warnings": info.get("warnings", []),
++        "engine": "jusprin/v2.1.4",
++    }
+diff --git a/slicing/test_engine.py b/slicing/test_engine.py
+new file mode 100644
+index 0000000..d34e1e4
+--- /dev/null
++++ b/slicing/test_engine.py
+@@ -0,0 +1,116 @@
++"""Run against the release binary, without touching a printer."""
++
++import tempfile
++import unittest
++import zipfile
++from pathlib import Path
++
++import engine
++import trimesh
++from worker import supervise
++
++
++class EngineTest(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.root = Path(tmp.name)
++        self.project = self.root / "projects" / ("a" * 32)
++        self.project.mkdir(parents=True)
++        trimesh.creation.box(extents=[10, 9, 4]).export(self.project / "source.stl")
++        engine.inspect(self.project)
++
++    def job(self, name="j"):
++        path = self.root / "jobs" / name
++        path.mkdir(parents=True)
++        return path
++
++    def options(self, n=1):
++        return {
++            "quality": "0.20",
++            "tools": [
++                {"material": "PLA", "color": c} for c in ["#F01010", "#213FFF"][:n]
++            ],
++            "objects": [
++                {
++                    "project": self.project.name,
++                    "rotation": [0, 0, 0],
++                    "scale": 1,
++                    "x": 80 + 40 * i,
++                    "y": 100,
++                    "tool": i,
++                }
++                for i in range(n)
++            ],
++            "settings": {
++                "wall_loops": 3,
++                "enable_prime_tower": "1",
++                "sparse_infill_density": 21,
++            },
++        }
++
++    def test_single(self):
++        work = self.job()
++        result = engine.execute(work, self.options(), lambda p: None)
++        self.assertGreater(result["summary"]["weight"], 0)
++        self.assertEqual(result["tools"][0]["toolId"], 0)
++        self.assertIn("; wall_loops = 3", (work / "print.gcode").read_text())
++
++    def test_multi_roundtrip(self):
++        opts = self.options(2)
++        opts["settings"]["flush_volumes_matrix"] = [0, 280, 310, 0]
++        a = self.job()
++        expected = engine.execute(a, opts, lambda p: None)
++        imported = self.project.with_name("b" * 32)
++        imported.mkdir()
++        (a / "project.3mf").replace(imported / "source.3mf")
++        meta = engine.inspect(imported)
++        self.assertEqual(meta["tools"], opts["tools"])
++        opts["objects"] = [{"project": imported.name}]
++        result = engine.execute(self.job("again"), opts, lambda p: None)
++        self.assertEqual(expected["tools"], result["tools"])
++        self.assertEqual([t["toolId"] for t in result["tools"]], [0, 1])
++        self.assertGreater(result["summary"]["filament_changes"], 1)
++        self.assertGreater(
++            sum(f["prime_tower"]["weight"] for f in result["summary"]["filaments"]), 0
++        )
++
++    def test_step_mm(self):
++        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
++        from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
++
++        writer = STEPControl_Writer()
++        writer.Transfer(BRepPrimAPI_MakeBox(15, 12, 4).Shape(), STEPControl_AsIs)
++        d = self.job()
++        writer.Write(str(d / "source.step"))
++        self.assertEqual(engine.inspect(d)["size"], [15, 12, 4])
++
++    def test_reject(self):
++        work = self.job()
++        opts = self.options()
++        opts["settings"]["machine_start_gcode"] = "untrusted"
++        with self.assertRaises(ValueError):
++            engine.configs(work, opts)
++        opts["objects"][0]["x"] = 219
++        with self.assertRaises(ValueError):
++            engine.inputs(work, opts)
++        with zipfile.ZipFile(work / "bad.3mf", "w") as z:
++            z.writestr("3D/3dmodel.model", "")
++            z.writestr("../config", "")
++        with self.assertRaises(ValueError):
++            engine.project(work / "bad.3mf")
++
++    def test_cancel_and_restart(self):
++        for cancelled in (True, False):
++            d = self.job(str(cancelled))
++            engine.dump(d / "request.json", self.options())
++            (d / "ready").touch()
++            engine.dump(d / "state.json", {"state": "running"})
++            if cancelled:
++                (d / "cancel").touch()
++            supervise(d)
++            self.assertEqual(
++                engine.load(d / "state.json")["state"],
++                "cancelled" if cancelled else "done",
++            )
++            self.assertFalse((d / "ready").exists())
+diff --git a/slicing/worker.py b/slicing/worker.py
+new file mode 100644
+index 0000000..48c5970
+--- /dev/null
++++ b/slicing/worker.py
+@@ -0,0 +1,116 @@
++"""A durable local queue. No Django keys, printer credentials or network access."""
++
++import concurrent.futures
++import fcntl
++import os
++import signal
++import subprocess
++import sys
++import time
++import traceback
++from pathlib import Path
++
++from engine import dump, execute, inspect, load
++
++ROOT = Path(os.environ.get("SLICE_ROOT", "/queue"))
++
++
++def run(path):
++    def progress(p):
++        dump(path / "state.json", {"state": "running", "progress": p})
++
++    try:
++        progress(1)
++        if path.parent.name == "projects":
++            result = inspect(path)
++        else:
++            result = execute(path, load(path / "request.json"), progress)
++        for name in ("print.gcode", "project.3mf", "view.stl"):
++            if (path / name).exists():
++                (path / name).chmod(0o640)
++        state = dict(state="done", progress=100, **result)
++    except Exception as exc:  # noqa: BLE001 - keep malformed input local to this job
++        traceback.print_exc()
++        message = (
++            str(exc)[:350]
++            if type(exc) == ValueError
++            else "Could not process input. Check geometry and profile settings."
++        )
++        state = {"state": "failed", "error": message}
++    if (path / "cancel").exists():
++        state = {"state": "cancelled"}
++    dump(path / "state.json", state)
++
++
++def supervise(path):
++    with open(path / "lock", "a") as lock:
++        try:
++            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++        except BlockingIOError:
++            return
++        if (path / "cancel").exists():
++            dump(path / "state.json", {"state": "cancelled"})
++        elif (
++            not (path / "state.json").exists()
++            or load(path / "state.json")["state"] == "running"
++        ):
++            child = subprocess.Popen(
++                [sys.executable, __file__, str(path)], start_new_session=True
++            )
++            until = time.monotonic() + 1860
++            while child.poll() is None:
++                if (path / "cancel").exists() or time.monotonic() > until:
++                    os.killpg(child.pid, signal.SIGKILL)
++                    child.wait()
++                    break
++                time.sleep(0.25)
++            if child.returncode:
++                dump(
++                    path / "state.json",
++                    {"state": "cancelled"}
++                    if (path / "cancel").exists()
++                    else {
++                        "state": "failed",
++                        "error": "Worker stopped. Check memory and slice duration.",
++                    },
++                )
++        (path / "ready").unlink(missing_ok=True)
++        for mask in (
++            "part*.stl",
++            "progress",
++            "*.log",
++            "plate_*.statistics.json",
++            "converted.stl",
++        ):
++            for p in path.glob(mask):
++                p.unlink(missing_ok=True)
++
++
++def main():
++    os.umask(0o027)
++    workers = min(8, max(1, int(os.getenv("SLICE_CONCURRENCY", "1"))))
++    pending = {}
++    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
++        while True:
++            (ROOT / "heartbeat").touch()
++            for key, task in list(pending.items()):
++                if task.done():
++                    del pending[key]
++                    if task.exception():
++                        print("Worker failed", task.exception(), flush=True)
++            if len(pending) < workers:
++                for marker in sorted(
++                    ROOT.glob("*/*/*/ready"), key=lambda p: p.parent.name
++                ):
++                    if marker not in pending:
++                        pending[marker] = pool.submit(supervise, marker.parent)
++                    if len(pending) >= workers:
++                        break
++            time.sleep(0.5)
++
++
++if __name__ == "__main__":
++    if len(sys.argv) > 1:
++        run(Path(sys.argv[1]))
++    else:
++        main()
