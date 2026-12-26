@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: utilities
 name: Obico
-version: "2026.12.22-jusprin.2"
+version: "2026.12.22-jusprin.3"
 tagline: Local slicing and AI print monitoring
 description: >-
   Monitor Klipper or OctoPrint printers with Obico, including webcam monitoring,

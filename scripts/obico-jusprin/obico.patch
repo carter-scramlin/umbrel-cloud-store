@@ -558,13 +558,13 @@ index fb2d618..2e78649 100644
      path('accounts/signup/', web_views.SocialAccountAwareSignupView.as_view(), name="account_signup"),
 diff --git a/docs/local-slicing.md b/docs/local-slicing.md
 new file mode 100644
-index 0000000..bb5e1bb
+index 0000000..92f1c1c
 --- /dev/null
 +++ b/docs/local-slicing.md
 @@ -0,0 +1,47 @@
-+# Local slicing for Obico · 0.1.0-beta.2
++# Local slicing for Obico · 0.1.0-beta.3
 +
-+This experimental branch targets Linux amd64 and the stock FlashForge AD5X with a 0.4 mm nozzle. Keep both printer action switches off pending hardware validation. Treat model files as trusted input. The integration is for a private, single-administrator Obico instance.
++This experimental branch targets Linux amd64 and the stock FlashForge AD5X with a 0.4 mm nozzle and textured PEI plate. Keep both printer action switches off pending hardware validation. Treat model files as trusted input. The integration is for a private, single-administrator Obico instance.
 +
 +## Upstreams and licensing
 +
@@ -592,7 +592,7 @@ index 0000000..bb5e1bb
 +
 +Open **Slice** or **G-Codes → Slice a model**. Upload STL, STEP/STP or editable 3MF, up to 100 MiB. The local library and job list each display the newest 100 entries. They persist on disk until removed offline. Monitor storage. Server requests are refused below 1 GiB free. Start with SLICE_CONCURRENCY=1. The worker accepts 1–8. Native geometry processing can consume substantial memory. Set container resource limits appropriate for the server.
 +
-+Move, rotate, duplicate, scale and arrange STL and STEP meshes. STEP uses Open Cascade tessellation before JusPrin. A 3MF is opened alone with its plate and assignment metadata. Its preview is read-only. Project scripts and unsupported process settings are excluded. Verify object assignments, per-tool materials and displayed settings before reslicing. Only a subset of project settings round-trips. This release does not support brush painting, arbitrary printer presets or automatic material substitution. Use the downloaded 3MF for detailed inspection. The layer viewer handles linear, relative-extrusion toolpaths and limits preview size. The engine supplies time and mass estimates.
++Move, rotate, duplicate, scale and arrange STL and STEP meshes. STEP uses Open Cascade tessellation before JusPrin. A 3MF is opened alone with its plate and assignment metadata. Its preview is read-only. Project scripts and unsupported process settings are excluded. Verify object assignments, per-tool materials and displayed settings before reslicing. Only a subset of project settings round-trips. The worker uses the textured PEI bed type from the bundled AD5X presets. The default flushing volume is 280 mm³ per tool change. Tune the directional volumes before printing. JusPrin can reject incompatible material temperatures. This release does not support brush painting, arbitrary printer presets or automatic material substitution. Use the downloaded 3MF for detailed inspection. The layer viewer handles linear, relative-extrusion toolpaths and limits preview size. The engine supplies time and mass estimates.
 +
 +Jobs continue on the server after the tab closes. Reopen Saved slices for results. Completion notices require an open tab and browser support for notifications in a secure context. The existing mobile WebView may expose the link on the G-Codes page. Browser emulation does not verify Android file selection, downloads, notifications or rendering. There is no native sharing integration or APK. Model site links open the providers' own pages. Direct catalogue import is unavailable.
 +
@@ -3135,10 +3135,10 @@ index 69abf06..91a379e 100644
        loading: false,
 diff --git a/frontend/src/views/SlicingPage.vue b/frontend/src/views/SlicingPage.vue
 new file mode 100644
-index 0000000..a24d560
+index 0000000..4e890c5
 --- /dev/null
 +++ b/frontend/src/views/SlicingPage.vue
-@@ -0,0 +1,1063 @@
+@@ -0,0 +1,1067 @@
 +<template>
 +  <page-layout>
 +    <template #topBarLeft><strong>Slice a model</strong></template>
@@ -3176,7 +3176,7 @@ index 0000000..a24d560
 +          <section>
 +            <div class="stage">
 +              <div ref="canvas" class="viewport"></div>
-+              <div class="caption">AD5X · 220 × 220 mm</div>
++              <div class="caption">AD5X · 220 × 220 mm · Textured PEI</div>
 +              <div v-if="!objects.length" class="empty">
 +                <i class="mdi mdi-cube-outline"></i><b>Add a model to begin</b
 +                ><span>STL, 3MF or STEP</span>
@@ -3366,6 +3366,9 @@ index 0000000..a24d560
 +                  ><label
 +                    ><input type="checkbox" v-model="manualFlush" /> Set flushing volumes
 +                    (mm³)</label
++                  >
++                  <small v-if="!manualFlush"
++                    >Default purge per tool change is 280 mm³. Adjust for your filaments.</small
 +                  >
 +                  <div v-if="manualFlush" class="fields">
 +                    <label v-for="(v, i) in flush" :key="i"
@@ -3816,6 +3819,7 @@ index 0000000..a24d560
 +      await this.fetchModels([obj])
 +      if (p.plates) {
 +        if (p.tools.length) this.tools = p.tools
++        this.resizeFlush()
 +        const s = p.settings
 +        for (const k in this.settings) {
 +          if (k in s) this.settings[k] = Array.isArray(s[k]) ? s[k][0] : s[k]
@@ -4220,10 +4224,10 @@ index 0000000..518b817
 +CMD ["python","/opt/worker.py"]
 diff --git a/slicing/engine.py b/slicing/engine.py
 new file mode 100644
-index 0000000..94271d1
+index 0000000..ca076f5
 --- /dev/null
 +++ b/slicing/engine.py
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,409 @@
 +"""Headless JusPrin 2.1.4. Only this process parses untrusted geometry."""
 +
 +import hashlib
@@ -4407,6 +4411,7 @@ index 0000000..94271d1
 +    require(quality in QUALITY, "Select an AD5X 0.4 mm profile")
 +    machine = preset("machine", "Flashforge AD5X 0.4 nozzle")
 +    process = preset("process", f"{quality}mm {QUALITY[quality]} @FF AD5X")
++    process["curr_bed_type"] = "Textured PEI Plate"
 +    tools = options["tools"]
 +    n = len(tools)
 +    require(1 <= n <= 4, "Choose one to four IFS materials")
@@ -4422,7 +4427,14 @@ index 0000000..94271d1
 +            f["name"] += f" (IFS tool {i})"
 +        f["filament_colour"] = [t["color"].upper()]
 +        filaments.append(dump(work / f"filament{i}.json", f))
-+    values = options.get("settings", {})
++    values = options.get("settings", {}).copy()
++    if n > 1:
++        # CLI requires a square matrix even for a new plate. Match the editor
++        # default, with no purge for transitions to the same logical tool.
++        values.setdefault(
++            "flush_volumes_matrix",
++            [0 if i == j else 280 for i in range(n) for j in range(n)],
++        )
 +    require(values.keys() <= SETTINGS, "Unsupported setting")
 +    enums = {
 +        "enable_support": ["0", "1"],
@@ -4582,10 +4594,11 @@ index 0000000..94271d1
 +    raw = gcode.read_bytes()
 +    require(
 +        b"; printer_model = Flashforge AD5X" in raw
-+        and b"; manual_filament_change = 0" in raw,
++        and b"; manual_filament_change = 0" in raw
++        and b"; curr_bed_type = Textured PEI Plate" in raw,
 +        "Wrong printer or manual filament profile",
 +    )
-+    matrix = options.get("settings", {}).get("flush_volumes_matrix")
++    matrix = load(work / "process.json").get("flush_volumes_matrix")
 +    if matrix:
 +        match = re.search(rb"^; flush_volumes_matrix = (.*)$", raw, re.MULTILINE)
 +        require(
@@ -4626,10 +4639,10 @@ index 0000000..94271d1
 +    }
 diff --git a/slicing/test_engine.py b/slicing/test_engine.py
 new file mode 100644
-index 0000000..d34e1e4
+index 0000000..93fcba7
 --- /dev/null
 +++ b/slicing/test_engine.py
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,155 @@
 +"""Run against the release binary, without touching a printer."""
 +
 +import tempfile
@@ -4705,6 +4718,45 @@ index 0000000..d34e1e4
 +        self.assertGreater(result["summary"]["filament_changes"], 1)
 +        self.assertGreater(
 +            sum(f["prime_tower"]["weight"] for f in result["summary"]["filaments"]), 0
++        )
++
++    def test_materials_and_plate(self):
++        for quality in engine.QUALITY:
++            for material in engine.MATERIALS:
++                with self.subTest(quality=quality, material=material):
++                    opts = self.options()
++                    opts["quality"] = quality
++                    opts["tools"][0]["material"] = material
++                    work = self.job(material + quality)
++                    engine.execute(work, opts, lambda p: None)
++                    gcode = (work / "print.gcode").read_text()
++                    self.assertIn("; curr_bed_type = Textured PEI Plate", gcode)
++                    self.assertNotIn("M140 S0 ; set bed temperature", gcode)
++
++    def test_default_flush_and_mixed_materials(self):
++        opts = self.options(2)
++        opts["tools"][0]["material"] = "ABS"
++        opts["tools"][1]["material"] = "ASA"
++        work = self.job()
++        result = engine.execute(work, opts, lambda p: None)
++        self.assertEqual([t["material"] for t in result["tools"]], ["ABS", "ASA"])
++        self.assertIn(
++            "; flush_volumes_matrix = 0,280,280,0", (work / "print.gcode").read_text()
++        )
++        opts["tools"][0]["material"] = "PLA"
++        opts["tools"][1]["material"] = "PETG"
++        with self.assertRaisesRegex(ValueError, "temperature difference"):
++            engine.execute(self.job("incompatible"), opts, lambda p: None)
++
++    def test_sequential_print(self):
++        opts = self.options(2)
++        opts["settings"].update(print_sequence="by object", enable_prime_tower="0")
++        opts["objects"][0]["x"] = 30
++        opts["objects"][1]["x"] = 190
++        work = self.job()
++        engine.execute(work, opts, lambda p: None)
++        self.assertIn(
++            "; print_sequence = by object", (work / "print.gcode").read_text()
 +        )
 +
 +    def test_step_mm(self):

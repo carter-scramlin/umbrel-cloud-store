@@ -1,4 +1,4 @@
-# Obico local slicing · 0.1.0-beta.2
+# Obico local slicing · 0.1.0-beta.3
 
 These are experimental source and build assets. Check the [Umbrel notes](../../cartercloud-obico/README.md) before using them. Confirm all three images are available or build them locally. Do not deploy over existing data for the first test.
 
