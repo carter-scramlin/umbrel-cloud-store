@@ -1,0 +1,44 @@
+name: Obico JusPrin beta
+on:
+  push:
+    branches: [feature/obico-jusprin]
+    paths: ['scripts/obico-jusprin/**', 'cartercloud-obico/**', '.github/workflows/obico-jusprin.yml']
+  pull_request:
+    paths: ['scripts/obico-jusprin/**', 'cartercloud-obico/**', '.github/workflows/obico-jusprin.yml']
+permissions:
+  contents: read
+concurrency:
+  group: obico-beta-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test isolated services
+        run: bash scripts/obico-jusprin/build.sh "$RUNNER_TEMP/source"
+      - name: Check fresh database, permissions and restart
+        run: bash scripts/obico-jusprin/qualify.sh
+      - name: Publish experimental images
+        if: github.event_name == 'push' && github.repository == 'carter-scramlin/umbrel-cloud-store'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for component in web jusprin flashforge; do
+            image="ghcr.io/carter-scramlin/obico-$component:0.1.0-beta.1"
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "Refusing to overwrite $image"
+              exit 1
+            fi
+          done
+          for component in web jusprin flashforge; do
+            docker push "ghcr.io/carter-scramlin/obico-$component:0.1.0-beta.1"
+          done
