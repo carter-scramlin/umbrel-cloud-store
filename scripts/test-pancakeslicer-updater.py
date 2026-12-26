@@ -15,6 +15,52 @@ PATCHED_DIGEST = "sha256:" + "b" * 64
 PATCHED_IMAGE = "ghcr.io/carter-scramlin/pancakeslicer-ad5x"
 
 
+class SourceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.source = Path(self.tmp.name)
+        for name, content in {
+            "server/printers.go": '"flashforge_ifs" "ifs_slots" "bed_leveling"',
+            "server/printhost_flashforge.go": '"materialMappings" "levelingBeforePrint" "useMatlStation"',
+            "web/src/components/SendDialog.tsx": "flashforge_ifs ifs_slots bed_leveling",
+        }.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+
+    def test_legacy_release_applies_patch_then_installs_mcp(self):
+        with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
+            updater.prepare_source("v0.5.15", self.source)
+            patch_file = updater.APP / "ad5x.patch"
+            self.assertEqual([call.args[0] for call in run.call_args_list], [
+                ["git", "-C", self.source, "apply", "--check", patch_file],
+                ["git", "-C", self.source, "apply", patch_file],
+            ])
+            mcp.assert_called_once_with(self.source)
+
+    def test_legacy_patch_failure_does_not_fall_back(self):
+        with patch.object(updater.subprocess, "run", side_effect=RuntimeError("bad patch")), patch.object(updater, "install_mcp") as mcp:
+            with self.assertRaisesRegex(RuntimeError, "bad patch"):
+                updater.prepare_source("v0.5.15", self.source)
+            mcp.assert_not_called()
+
+    def test_native_ad5x_keeps_mcp_without_legacy_patch(self):
+        for tag in ("v0.6.0", "v0.6.1", "v1.0.0"):
+            with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
+                updater.prepare_source(tag, self.source)
+                run.assert_not_called()
+                mcp.assert_called_once_with(self.source)
+
+    def test_missing_upstream_ifs_blocks_packaging(self):
+        (self.source / "web/src/components/SendDialog.tsx").write_text("bed_leveling")
+        with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
+            with self.assertRaisesRegex(RuntimeError, "Review upstream AD5X support"):
+                updater.prepare_source("v0.6.1", self.source)
+            run.assert_not_called()
+            mcp.assert_not_called()
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

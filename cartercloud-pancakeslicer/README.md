@@ -91,7 +91,10 @@ can let IFS match automatically or map zero-based slicer tools to physical
 slots 1–4, for example `ifs_slots: {"0": 2}`. Poll `get_transfer` to see
 whether the printer accepted the upload.
 
-CarterCloud adds MCP during the existing AD5X packaging build. Releases are
+PancakeSlicer v0.6.0 and later include the AD5X LAN/IFS and bed-leveling
+features from [PR #190](https://github.com/ZimengXiong/PancakeSlicer/pull/190).
+The legacy AD5X patch is used only for older releases. CarterCloud always
+adds its separate local HTTP MCP adapter during packaging. Releases are
 published only after the MCP smoke check passes. If an upstream update changes
 the integration points, the existing store image stays available while the build
 is repaired.

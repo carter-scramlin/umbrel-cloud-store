@@ -75,6 +75,7 @@ from urllib.request import Request, urlopen
 
 base = "http://cartercloud-pancakeslicer-mcp:6868/mcp"
 token = sys.argv[1]
+native_ad5x = sys.argv[2] == "true"
 
 def post(path="", data=None, key=token, code=200, origin=None):
     if isinstance(data, bytes):
@@ -168,25 +169,38 @@ connection = {"kind":"flashforge", "name":"MCP test AD5X", "host":"pancakeslicer
               "serial":"SNAD5XMCP01", "access_code":"fixture123"}
 saved = app_request("/api/printer-connections/profile:mcp-test", connection)
 assert saved["has_secret"], saved
-args = {"job_id":slice_view["id"], "printer":"MCP test AD5X", "confirm":True,
-        "start":True, "ifs_slots":{"0":2}}
-sent = tool("send_job", args)
-assert not sent.get("isError"), sent
-for _ in range(50):
-    result = tool("get_transfer", {"job_id":slice_view["id"]})
-    assert not result.get("isError"), result
-    transfer = json.loads(result["content"][0]["text"])
-    if transfer["state"] not in ("uploading", "starting"):
-        break
-    time.sleep(0.2)
-assert transfer["state"] == "done" and transfer["outcome"] == "printing", transfer
-assert len(uploads) == 1 and uploads[0][:3] == ("true","true","true") and uploads[0][4], uploads
-assert json.loads(base64.b64decode(uploads[0][3]))[0]["slotId"] == 2, uploads
+def send_and_check(options, outcome, headers, mappings):
+    before = len(uploads)
+    args = {"job_id":slice_view["id"], "printer":"MCP test AD5X", "confirm":True, **options}
+    sent = tool("send_job", args)
+    assert not sent.get("isError"), sent
+    transfer_id = json.loads(sent["content"][0]["text"])["id"]
+    for _ in range(50):
+        result = tool("get_transfer", {"job_id":slice_view["id"]})
+        assert not result.get("isError"), result
+        transfer = json.loads(result["content"][0]["text"])
+        if transfer["id"] == transfer_id and transfer["state"] not in ("uploading", "starting"):
+            break
+        time.sleep(0.2)
+    assert transfer["id"] == transfer_id and transfer["state"] == "done" and transfer["outcome"] == outcome, transfer
+    assert len(uploads) == before + 1 and uploads[-1][:3] == headers and uploads[-1][4], uploads
+    actual = json.loads(base64.b64decode(uploads[-1][3]))
+    assert [(row["toolId"], row["slotId"]) for row in actual] == mappings, actual
+    # Transfer completion is recorded just before the printer's busy lock is released.
+    time.sleep(0.5)
+
+if native_ad5x:
+    send_and_check({"start":False, "ifs_slots":{"0":2}}, "uploaded", ("false","false","false"), [])
+    send_and_check({"start":True, "flashforge_ifs":False, "bed_leveling":False},
+                   "printing", ("true","false","false"), [])
+    print("PASS: native AD5X upload-only and explicit IFS/leveling off")
+send_and_check({"start":True, "ifs_slots":{"0":2}}, "printing", ("true","true","true"), [(0, 2)])
 print("PASS: MCP authentication, AD5X slicing, mock LAN print start, leveling, and IFS mapping")
 """
             subprocess.run([
                 "docker", "run", "--rm", "--network", "pancakeslicer-smoke_default",
                 "--name", "pancakeslicer-mcp-smoke-printer", client_image, "python", "-c", check, mcp_token,
+                str(version >= (0, 6, 0)).lower(),
             ], check=True)
 
         def ready():

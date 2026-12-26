@@ -14,7 +14,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "cartercloud-pancakeslicer"
 IMAGE = "ghcr.io/zimengxiong/pancakeslicer"
-AD5X_REVISION = 2
+AD5X_REVISION = 3
+# PR #190 shipped in v0.6.0. Older releases still need the legacy overlay.
+AD5X_UPSTREAM_VERSION = (0, 6, 0)
 
 
 def request(url, headers=None):
@@ -58,6 +60,28 @@ def install_mcp(source):
     shutil.copyfile(APP / "mcp.go", server / "cartercloud_mcp.go")
 
 
+def prepare_source(tag, source):
+    if version(tag) < AD5X_UPSTREAM_VERSION:
+        patch = APP / "ad5x.patch"
+        subprocess.run(["git", "-C", source, "apply", "--check", patch], check=True)
+        subprocess.run(["git", "-C", source, "apply", patch], check=True)
+    else:
+        # Deliberate upstream handoff, not a fallback after a failed patch.
+        # Fail closed if the LAN options disappear; the packaged runtime check
+        # also exercises the actual server and the separately installed MCP.
+        required = {
+            "server/printers.go": ('"flashforge_ifs"', '"ifs_slots"', '"bed_leveling"'),
+            "server/printhost_flashforge.go": ('"materialMappings"', '"levelingBeforePrint"', '"useMatlStation"'),
+            "web/src/components/SendDialog.tsx": ("flashforge_ifs", "ifs_slots", "bed_leveling"),
+        }
+        for name, markers in required.items():
+            code = (source / name).read_text()
+            if any(marker not in code for marker in markers):
+                raise RuntimeError(f"Review upstream AD5X support in {name} before publishing.")
+        print(f"Using native AD5X LAN support in {tag}")
+    install_mcp(source)
+
+
 def build_ad5x_image(tag, upstream_digest, image):
     target = tag.removeprefix("v")
     with tempfile.TemporaryDirectory(prefix="pancakeslicer-build-") as tmp:
@@ -65,10 +89,7 @@ def build_ad5x_image(tag, upstream_digest, image):
         source = context / "source"
         subprocess.run(["git", "clone", "--depth", "1", "--branch", tag, "--",
                         "https://github.com/ZimengXiong/PancakeSlicer.git", source], check=True)
-        patch = APP / "ad5x.patch"
-        subprocess.run(["git", "-C", source, "apply", "--check", patch], check=True)
-        subprocess.run(["git", "-C", source, "apply", patch], check=True)
-        install_mcp(source)
+        prepare_source(tag, source)
         shutil.rmtree(source / ".git")
         metadata = context / "metadata.json"
         subprocess.run(["docker", "buildx", "build", "--platform", "linux/amd64,linux/arm64",
