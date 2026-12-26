@@ -79,7 +79,6 @@ services:
         aliases: [obico-web]
     environment:
       <<: *web-environment
-      DJANGO_SETTINGS_MODULE: umbrel_jusprin
       SLICE_ROOT: /data/slices
       AD5X_ROOT: /data/ad5x
       OBICO_INITIAL_PASSWORD: "${APP_PASSWORD}"
@@ -99,14 +98,24 @@ services:
           python -c 'import os, secrets; from pathlib import Path; p = Path("/data/.django_secret_key.tmp"); p.write_text(secrets.token_urlsafe(64)); os.replace(p, "/data/.django_secret_key")'
         fi
         export DJANGO_SECRET_KEY="$$(cat /data/.django_secret_key)"
-        # Browser cookies are shared by all ports of the same host.
-        printf '%s\n' 'from config.settings import *' 'SESSION_COOKIE_NAME = "jusprin_sessionid"' 'CSRF_COOKIE_NAME = "jusprin_csrftoken"' > /app/umbrel_jusprin.py
         python manage.py migrate --noinput
+        python manage.py site --add "$$OBICO_SITE_DOMAIN"
         # The upstream seed account has a publicly documented password.
         # Replace it before accepting any incoming connections; preserve custom passwords.
         python manage.py shell -c '
         import os
+        from pathlib import Path
         from django.contrib.auth import get_user_model
+        from django.contrib.sites.models import Site
+        # allauth independently resolves the Host header and raises Site.DoesNotExist
+        # on IP addresses and VPN aliases. Each Umbrel install is single-site.
+        site = Site.objects.get(domain=os.environ["OBICO_SITE_DOMAIN"])
+        Path("/app/umbrel_settings.py").write_text(
+            f"from config.settings import *\nSITE_ID = {site.pk}\n"
+        )
+        # Keep browser sessions independent even on the same hostname.
+        with Path("/app/umbrel_settings.py").open("a") as settings_file:
+            settings_file.write("SESSION_COOKIE_NAME = \"jusprin_sessionid\"\nCSRF_COOKIE_NAME = \"jusprin_csrftoken\"\n")
         user = get_user_model().objects.filter(email="root@example.com", is_superuser=True).first()
         if user and user.check_password("supersecret"):
             password = os.environ.get("OBICO_INITIAL_PASSWORD", "")
@@ -115,13 +124,13 @@ services:
             user.set_password(password)
             user.save(update_fields=["password"])
         '
-        python manage.py site --add "$$OBICO_SITE_DOMAIN"
+        export DJANGO_SETTINGS_MODULE=umbrel_settings
         python manage.py resign_media_urls --once-per-key
         echo "Preparing Obico static files"
         python manage.py collectstatic -v 0 --noinput
         exec daphne -b 0.0.0.0 -p 3334 config.routing:application
     healthcheck:
-      test: [CMD-SHELL, "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:3334/hc/', timeout=10)\""]
+      test: [CMD-SHELL, "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:3334/accounts/login/', timeout=5)\""]
       interval: 10s
       timeout: 8s
       retries: 10
