@@ -14,8 +14,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "cartercloud-pancakeslicer"
 IMAGE = "ghcr.io/zimengxiong/pancakeslicer"
-AD5X_REVISION = 3
-# PR #190 shipped in v0.6.0. Older releases still need the legacy overlay.
+AD5X_REVISION = 4
+# PR #190 shipped in v0.6.0. Only upstream-native AD5X releases are supported.
 AD5X_UPSTREAM_VERSION = (0, 6, 0)
 
 
@@ -51,34 +51,41 @@ def image_digest(tag):
 def install_mcp(source):
     server = source / "server"
     router = server / "http.go"
-    original = "return underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))"
-    hooked = "return underBasePath(c.BasePath, s.carterMCP(gzipJSON(s.middleware(revalidate(mux)))))"
-    code = router.read_text()
-    if code.count(original) != 1:
+    handler = "underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))"
+    hooked = "underBasePath(c.BasePath, s.carterMCP(gzipJSON(s.middleware(revalidate(mux)))))"
+    # Reviewed upstream forms: old handler-only return and new lifecycle tuple.
+    # Replace only the handler; keep the server and close callback unchanged.
+    forms = (f"return {handler}", f"return s, {handler}, s.sends.close")
+    lines = router.read_text().splitlines(keepends=True)
+    matches = [i for i, line in enumerate(lines) if line.strip() in forms]
+    if len(matches) != 1:
         raise RuntimeError("PancakeSlicer HTTP routing changed. Review the CarterCloud MCP hook.")
-    router.write_text(code.replace(original, hooked))
+    i = matches[0]
+    lines[i] = lines[i].replace(handler, hooked, 1)
+    router.write_text("".join(lines))
     shutil.copyfile(APP / "mcp.go", server / "cartercloud_mcp.go")
 
 
 def prepare_source(tag, source):
     if version(tag) < AD5X_UPSTREAM_VERSION:
-        patch = APP / "ad5x.patch"
-        subprocess.run(["git", "-C", source, "apply", "--check", patch], check=True)
-        subprocess.run(["git", "-C", source, "apply", patch], check=True)
-    else:
-        # Deliberate upstream handoff, not a fallback after a failed patch.
-        # Fail closed if the LAN options disappear; the packaged runtime check
-        # also exercises the actual server and the separately installed MCP.
-        required = {
-            "server/printers.go": ('"flashforge_ifs"', '"ifs_slots"', '"bed_leveling"'),
-            "server/printhost_flashforge.go": ('"materialMappings"', '"levelingBeforePrint"', '"useMatlStation"'),
-            "web/src/components/SendDialog.tsx": ("flashforge_ifs", "ifs_slots", "bed_leveling"),
-        }
-        for name, markers in required.items():
-            code = (source / name).read_text()
-            if any(marker not in code for marker in markers):
-                raise RuntimeError(f"Review upstream AD5X support in {name} before publishing.")
-        print(f"Using native AD5X LAN support in {tag}")
+        raise RuntimeError("PancakeSlicer v0.6.0 or newer is required for upstream AD5X support.")
+    # Deliberate upstream handoff, not a fallback after a failed patch.
+    # Fail closed if the LAN options disappear; the packaged runtime check
+    # also exercises the actual server and the separately installed MCP.
+    # Go JSON tags may gain omitempty without changing their wire names.
+    options = (source / "server/printers.go").read_text()
+    for field in ("flashforge_ifs", "ifs_slots", "bed_leveling"):
+        if not re.search(r'json:"' + re.escape(field) + r'(?:,omitempty)?"', options):
+            raise RuntimeError("Review upstream AD5X support in server/printers.go before publishing.")
+    required = {
+        "server/printhost_flashforge.go": ('"materialMappings"', '"levelingBeforePrint"', '"useMatlStation"'),
+        "web/src/components/SendDialog.tsx": ("flashforge_ifs", "ifs_slots", "bed_leveling"),
+    }
+    for name, markers in required.items():
+        code = (source / name).read_text()
+        if any(marker not in code for marker in markers):
+            raise RuntimeError(f"Review upstream AD5X support in {name} before publishing.")
+    print(f"Using native AD5X LAN support in {tag}")
     install_mcp(source)
 
 

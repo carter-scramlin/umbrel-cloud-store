@@ -21,7 +21,7 @@ class SourceTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.source = Path(self.tmp.name)
         for name, content in {
-            "server/printers.go": '"flashforge_ifs" "ifs_slots" "bed_leveling"',
+            "server/printers.go": 'json:"flashforge_ifs" json:"ifs_slots" json:"bed_leveling"',
             "server/printhost_flashforge.go": '"materialMappings" "levelingBeforePrint" "useMatlStation"',
             "web/src/components/SendDialog.tsx": "flashforge_ifs ifs_slots bed_leveling",
         }.items():
@@ -29,20 +29,11 @@ class SourceTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
 
-    def test_legacy_release_applies_patch_then_installs_mcp(self):
+    def test_legacy_release_is_rejected_without_patching(self):
         with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
-            updater.prepare_source("v0.5.15", self.source)
-            patch_file = updater.APP / "ad5x.patch"
-            self.assertEqual([call.args[0] for call in run.call_args_list], [
-                ["git", "-C", self.source, "apply", "--check", patch_file],
-                ["git", "-C", self.source, "apply", patch_file],
-            ])
-            mcp.assert_called_once_with(self.source)
-
-    def test_legacy_patch_failure_does_not_fall_back(self):
-        with patch.object(updater.subprocess, "run", side_effect=RuntimeError("bad patch")), patch.object(updater, "install_mcp") as mcp:
-            with self.assertRaisesRegex(RuntimeError, "bad patch"):
+            with self.assertRaisesRegex(RuntimeError, "v0.6.0 or newer"):
                 updater.prepare_source("v0.5.15", self.source)
+            run.assert_not_called()
             mcp.assert_not_called()
 
     def test_native_ad5x_keeps_mcp_without_legacy_patch(self):
@@ -51,6 +42,48 @@ class SourceTests(unittest.TestCase):
                 updater.prepare_source(tag, self.source)
                 run.assert_not_called()
                 mcp.assert_called_once_with(self.source)
+
+    def test_omitempty_json_tags_keep_ad5x(self):
+        (self.source / "server/printers.go").write_text(
+            'json:"flashforge_ifs,omitempty" json:"ifs_slots,omitempty" json:"bed_leveling,omitempty"')
+        with patch.object(updater, "install_mcp") as mcp:
+            updater.prepare_source("v0.6.5", self.source)
+            mcp.assert_called_once_with(self.source)
+
+    def test_json_tag_missing_or_changed_is_rejected(self):
+        for tag in ('json:"ifs_slots_extra,omitempty"', 'json:"ifs_slots,string"', '"ifs_slots"'):
+            (self.source / "server/printers.go").write_text(
+                'json:"flashforge_ifs,omitempty" ' + tag + ' json:"bed_leveling,omitempty"')
+            with self.assertRaisesRegex(RuntimeError, "Review upstream AD5X support"), patch.object(updater, "install_mcp") as mcp:
+                updater.prepare_source("v0.6.5", self.source)
+            mcp.assert_not_called()
+
+    def test_mcp_hook_preserves_both_return_shapes(self):
+        router = self.source / "server/http.go"
+        handler = "underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))"
+        hooked = "underBasePath(c.BasePath, s.carterMCP(gzipJSON(s.middleware(revalidate(mux)))))"
+        for before, after in (
+            (f"return {handler}", f"return {hooked}"),
+            (f"return s, {handler}, s.sends.close", f"return s, {hooked}, s.sends.close"),
+        ):
+            router.write_text("func example() {\n\t" + before + "\n}\n")
+            updater.install_mcp(self.source)
+            self.assertEqual(router.read_text(), "func example() {\n\t" + after + "\n}\n")
+            self.assertEqual((self.source / "server/cartercloud_mcp.go").read_bytes(),
+                             (updater.APP / "mcp.go").read_bytes())
+
+    def test_mcp_hook_rejects_unreviewed_or_ambiguous_return(self):
+        router = self.source / "server/http.go"
+        handler = "underBasePath(c.BasePath, gzipJSON(s.middleware(revalidate(mux))))"
+        for code in (
+            f"return s, {handler}, unexpected.close\n",
+            f"return {handler}\nreturn s, {handler}, s.sends.close\n",
+        ):
+            router.write_text(code)
+            with self.assertRaisesRegex(RuntimeError, "HTTP routing changed"):
+                updater.install_mcp(self.source)
+            self.assertEqual(router.read_text(), code)
+            self.assertFalse((self.source / "server/cartercloud_mcp.go").exists())
 
     def test_missing_upstream_ifs_blocks_packaging(self):
         (self.source / "web/src/components/SendDialog.tsx").write_text("bed_leveling")
@@ -68,8 +101,8 @@ class ReleaseTests(unittest.TestCase):
         self.app = Path(self.tmp.name)
         self.manifest = self.app / "umbrel-app.yml"
         self.compose = self.app / "docker-compose.yml"
-        self.current = "0.5.13"
-        self.next = "0.5.14"
+        self.current = "0.6.0"
+        self.next = "0.6.7"
         self.seed(patched=True)
 
     def seed(self, patched, revision=updater.AD5X_REVISION):
