@@ -94,8 +94,8 @@ whether the printer accepted the upload.
 PancakeSlicer v0.6.0 and later include the AD5X LAN/IFS and bed-leveling
 features from [PR #190](https://github.com/ZimengXiong/PancakeSlicer/pull/190).
 Carter Cloud pulls stable releases directly from the official PancakeSlicer
-repository; the old AD5X overlay is no longer applied. Releases older than
-v0.6.0 are not supported by the custom package. CarterCloud only adds its
+repository; the old AD5X overlay is no longer applied. New builds target v0.6.7 or newer
+for compatibility with the upstream native MCP API. CarterCloud only adds its
 separate local HTTP MCP adapter during packaging. Releases are
 published only after the MCP smoke check passes. If an upstream update changes
 the integration points, the existing store image stays available while the build

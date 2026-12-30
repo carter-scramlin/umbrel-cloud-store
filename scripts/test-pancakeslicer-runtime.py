@@ -77,7 +77,7 @@ base = "http://cartercloud-pancakeslicer-mcp:6868/mcp"
 token = sys.argv[1]
 native_ad5x = sys.argv[2] == "true"
 
-def post(path="", data=None, key=token, code=200, origin=None):
+def post(path="", data=None, key=token, code=200, origin=None, host=None):
     if isinstance(data, bytes):
         content_type = "application/octet-stream"
     else:
@@ -87,6 +87,8 @@ def post(path="", data=None, key=token, code=200, origin=None):
         headers["Authorization"] = "Bearer " + key
     if origin:
         headers["Origin"] = origin
+    if host:
+        headers["Host"] = host
     try:
         with urlopen(Request(base + path, data=data, headers=headers), timeout=60) as response:
             status, output = response.status, response.read()
@@ -103,6 +105,7 @@ def tool(name, args=None):
 
 rpc("ping", key="", code=401)
 rpc("ping", origin="http://example.test", code=403)
+rpc("ping", host="umbrel.local:8389", code=403)
 init = rpc("initialize", {"protocolVersion":"2025-11-25"})["result"]
 assert init["protocolVersion"] == "2025-11-25", init
 post(data={"jsonrpc":"2.0", "method":"notifications/initialized"}, code=202)
@@ -129,6 +132,10 @@ result = tool("slice_model", {"printer":"Flashforge AD5X 0.4 nozzle", "model_nam
 assert not result.get("isError"), result
 slice_view = json.loads(result["content"][0]["text"])
 assert slice_view["state"] == "done" and slice_view["result"]["bytes"] > 0, slice_view
+readback = tool("get_job", {"job_id":slice_view["id"]})
+assert not readback.get("isError"), readback
+job = json.loads(readback["content"][0]["text"])
+assert job["id"] == slice_view["id"] and job["state"] == "done" and job["result"]["bytes"] > 0, job
 
 uploads = []
 class Printer(BaseHTTPRequestHandler):

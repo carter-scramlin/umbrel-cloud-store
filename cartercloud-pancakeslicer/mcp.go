@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -22,13 +23,27 @@ const carterMCPProtocol = "2025-11-25"
 
 func (s *Server) carterMCP(next http.Handler) http.Handler {
 	token := strings.TrimSpace(os.Getenv("PANCAKE_MCP_TOKEN"))
+	// Upstream now has a native HTTP MCP route. Maintain CarterCloud's
+	// opt-in token requirement even when the native route is present.
 	if len(token) < 32 {
-		return next
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mcp" || r.URL.Path == "/mcp/models" {
+				http.Error(w, "MCP requires PANCAKE_MCP_TOKEN", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 	expected := sha256.Sum256([]byte("Bearer " + token))
 	_, port, err := net.SplitHostPort(s.cfg.Listen)
 	if err != nil || port == "0" {
-		return next
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mcp" || r.URL.Path == "/mcp/models" {
+				http.Error(w, "MCP backend unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 	base := "http://" + net.JoinHostPort("127.0.0.1", port) + strings.TrimRight(s.cfg.BasePath, "/")
 	backend := newClientWith(base, s.cfg.BearerToken, true)
@@ -86,11 +101,19 @@ func (s *Server) carterMCP(next http.Handler) http.Handler {
 		}
 		client := *backend
 		client.ctx = r.Context()
-		native := &mcpServer{localClient: &client}
+		// Use the upstream MCP API for read tools without forwarding back to
+		// our own /mcp endpoint. All custom write tools keep the old explicit
+		// confirmation and LAN-only contract.
+		var native *mcpServer
+		names := &mcpNames{}
+		connect := func(ctx context.Context) *mcpAPI {
+			return &mcpAPI{ctx: ctx, base: base, token: s.cfg.BearerToken,
+				transport: backend.http.Transport, names: names}
+		}
 		response := mcpResponse{JSONRPC: "2.0", ID: req.ID}
 		switch req.Method {
 		case "initialize":
-			response = native.dispatch(req)
+			response = native.dispatch(r.Context(), connect, req)
 			result := response.Result.(map[string]any)
 			var in struct {
 				Protocol string `json:"protocolVersion"`
@@ -100,15 +123,26 @@ func (s *Server) carterMCP(next http.Handler) http.Handler {
 			if carterMCPVersion(in.Protocol) {
 				result["protocolVersion"] = in.Protocol
 			}
+			result["capabilities"] = map[string]any{"tools": map[string]any{}}
 			result["instructions"] = "Slice AD5X models with slice_model, poll get_job, and check printer_status before sending. Ask the user to confirm the printer, print start, leveling, and IFS slots before calling send_job with confirm=true. Use get_transfer to check the upload result."
 		case "tools/list":
-			tools := make([]mcpTool, 0)
-			for _, tool := range mcpTools() {
-				if carterNativeTool(tool.Name) {
+			var list struct {
+				Tools []map[string]any `json:"tools"`
+			}
+			if json.Unmarshal(mcpToolList(false), &list) != nil {
+				response.Error = &mcpError{Code: -32603, Message: "native tools unavailable"}
+				break
+			}
+			tools := make([]any, 0)
+			for _, tool := range list.Tools {
+				name, _ := tool["name"].(string)
+				if carterNativeTool(name) {
 					tools = append(tools, tool)
 				}
 			}
-			tools = append(tools, carterMCPTools...)
+			for _, tool := range carterMCPTools {
+				tools = append(tools, tool)
+			}
 			response.Result = map[string]any{"tools": tools}
 		case "tools/call":
 			var in struct {
@@ -123,30 +157,44 @@ func (s *Server) carterMCP(next http.Handler) http.Handler {
 			case "slice_model":
 				response.Result = carterSlice(&client, in.Args)
 			case "send_job":
-				response.Result = s.carterSend(native, &client, in.Args)
+				response.Result = s.carterSend(connect(r.Context()), &client, in.Args)
 			case "get_transfer":
 				var args struct {
 					Job string `json:"job_id"`
 				}
 				if json.Unmarshal(in.Args, &args) != nil || args.Job == "" {
-					response.Result = mcpErr("job_id is required")
+					response.Result = carterMCPError("job_id is required")
 					break
 				}
 				var transfer json.RawMessage
 				if _, err := client.do("GET", "/api/v1/slices/"+url.PathEscape(args.Job)+"/send", nil, nil, &transfer); err != nil {
-					response.Result = mcpErr(err.Error())
+					response.Result = carterMCPError(err.Error())
 				} else {
 					response.Result = mcpText(transfer)
 				}
 			default:
 				if carterNativeTool(in.Name) {
-					response = native.dispatch(req)
+					if in.Name == "status" || in.Name == "get_job" {
+						// Preserve detailed health and job responses used by existing clients.
+						var args map[string]any
+						_ = json.Unmarshal(in.Args, &args)
+						if args == nil {
+							args = map[string]any{}
+						}
+						if _, ok := args["verbose"]; !ok {
+							args["verbose"] = true
+						}
+						req.Params, _ = json.Marshal(map[string]any{"name": in.Name, "arguments": args})
+					}
+					response = native.dispatch(r.Context(), connect, req)
 				} else {
 					response.Error = &mcpError{Code: -32602, Message: "unknown tool"}
 				}
 			}
+		case "ping":
+			response = native.dispatch(r.Context(), connect, req)
 		default:
-			response = native.dispatch(req)
+			response.Error = &mcpError{Code: -32601, Message: "method not found"}
 		}
 		writeJSON(w, http.StatusOK, response)
 	})
@@ -168,7 +216,13 @@ func carterNativeTool(name string) bool {
 	return false
 }
 
-var carterMCPTools = []mcpTool{
+type carterMCPTool struct {
+	Name string `json:"name"`
+	Description string `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+var carterMCPTools = []carterMCPTool{
 	{Name: "slice_model", Description: "Slice an AD5X model using a PancakeSlicer profile. Supply model_base64 for a small model or model_sha256 returned by POST /mcp/models. Poll get_job for completion.", InputSchema: carterSchema(`{
 		"model_name":{"type":"string","description":"Filename with extension, e.g. bracket.stl"},
 		"model_base64":{"type":"string","description":"Base64-encoded model bytes (small files)"},
@@ -198,6 +252,12 @@ func carterSchema(propertiesJSON string, required ...string) map[string]any {
 	}
 }
 
+func carterMCPError(message string) mcpCallResult {
+	result := mcpText(message)
+	result.IsError = true
+	return result
+}
+
 func carterSlice(c *client, raw json.RawMessage) mcpCallResult {
 	var in struct {
 		Name      string   `json:"model_name"`
@@ -210,24 +270,24 @@ func carterSlice(c *client, raw json.RawMessage) mcpCallResult {
 		Wait      *int     `json:"wait_seconds"`
 	}
 	if json.Unmarshal(raw, &in) != nil || in.Printer == "" || (len(in.Bytes) == 0) == (in.SHA == "") {
-		return mcpErr("printer, model_name, and exactly one model_base64 or model_sha256 are required")
+		return carterMCPError("printer, model_name, and exactly one model_base64 or model_sha256 are required")
 	}
 	if filepath.Base(in.Name) != in.Name || strings.ContainsAny(in.Name, "/\\") || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 || len(in.Name) > 240 {
-		return mcpErr("model_name must be a plain filename")
+		return carterMCPError("model_name must be a plain filename")
 	}
 	switch strings.ToLower(filepath.Ext(in.Name)) {
 	case ".stl", ".obj", ".3mf", ".step", ".stp", ".drc":
 	default:
-		return mcpErr("unsupported model filename extension")
+		return carterMCPError("unsupported model filename extension")
 	}
 	file := SpecFile{Name: in.Name, SHA256: in.SHA}
 	if len(in.Bytes) > 0 {
 		if _, err := c.do("POST", "/api/v1/files", bytes.NewReader(in.Bytes), nil, &file); err != nil {
-			return mcpErr(err.Error())
+			return carterMCPError(err.Error())
 		}
 	}
 	if !blobDigest.MatchString(file.SHA256) {
-		return mcpErr("model_sha256 must be 64 lowercase hex characters")
+		return carterMCPError("model_sha256 must be 64 lowercase hex characters")
 	}
 	spec := SliceSpec{Files: []SpecFile{file}, Printer: &ProfileRef{Name: in.Printer}, Output: "gcode", PlateIndex: in.Plate}
 	if in.Process != "" {
@@ -240,17 +300,21 @@ func carterSlice(c *client, raw json.RawMessage) mcpCallResult {
 		}
 	}
 	headers := map[string]string{"Idempotency-Key": "mcp-" + randomText(12)}
-	if wait := clampWait(in.Wait, 25); wait > 0 {
+	wait := 25
+	if in.Wait != nil {
+		wait = max(0, min(*in.Wait, 55))
+	}
+	if wait > 0 {
 		headers["Prefer"] = "wait=" + strconv.Itoa(wait)
 	}
 	var view SliceView
 	if _, err := c.do("POST", "/api/v1/slices", spec, headers, &view); err != nil {
-		return mcpErr(err.Error())
+		return carterMCPError(err.Error())
 	}
 	return mcpText(view)
 }
 
-func (s *Server) carterSend(native *mcpServer, c *client, raw json.RawMessage) mcpCallResult {
+func (s *Server) carterSend(api *mcpAPI, c *client, raw json.RawMessage) mcpCallResult {
 	var in struct {
 		Job      string      `json:"job_id"`
 		Printer  string      `json:"printer"`
@@ -261,22 +325,22 @@ func (s *Server) carterSend(native *mcpServer, c *client, raw json.RawMessage) m
 		Slots    map[int]int `json:"ifs_slots"`
 	}
 	if json.Unmarshal(raw, &in) != nil || in.Job == "" || in.Printer == "" || !in.Confirm {
-		return mcpErr("job_id, printer and explicit user confirmation are required")
+		return carterMCPError("job_id, printer and explicit user confirmation are required")
 	}
 	for tool, slot := range in.Slots {
 		if tool < 0 || tool > 3 || slot < 1 || slot > 4 {
-			return mcpErr("IFS tool numbers are 0–3 and physical slots are 1–4")
+			return carterMCPError("IFS tool numbers are 0–3 and physical slots are 1–4")
 		}
 	}
 	if len(in.Slots) > 0 && in.IFS != nil && !*in.IFS {
-		return mcpErr("IFS must be enabled when manual slots are supplied")
+		return carterMCPError("IFS must be enabled when manual slots are supplied")
 	}
-	id, err := native.resolvePrinterID(c, in.Printer)
+	id, err := api.printer(in.Printer)
 	if err != nil {
-		return mcpErr(err.Error())
+		return carterMCPError(err.Error())
 	}
 	if p := s.sends.printer(id); p == nil || p.Kind != "flashforge" {
-		return mcpErr("choose a saved FlashForge LAN printer")
+		return carterMCPError("choose a saved FlashForge LAN printer")
 	}
 	body := map[string]any{"printer": id, "start": in.Start}
 	if in.IFS != nil {
@@ -290,7 +354,7 @@ func (s *Server) carterSend(native *mcpServer, c *client, raw json.RawMessage) m
 	}
 	var out json.RawMessage
 	if _, err := c.do("POST", "/api/v1/slices/"+url.PathEscape(in.Job)+"/send", body, nil, &out); err != nil {
-		return mcpErr(err.Error())
+		return carterMCPError(err.Error())
 	}
 	return mcpText(out)
 }

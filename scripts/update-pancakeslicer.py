@@ -14,9 +14,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "cartercloud-pancakeslicer"
 IMAGE = "ghcr.io/zimengxiong/pancakeslicer"
-AD5X_REVISION = 4
-# PR #190 shipped in v0.6.0. Only upstream-native AD5X releases are supported.
-AD5X_UPSTREAM_VERSION = (0, 6, 0)
+AD5X_REVISION = 5
+# PR #190 shipped in v0.6.0; the current MCP adapter targets v0.6.7's native MCP API.
+AD5X_UPSTREAM_VERSION = (0, 6, 7)
 
 
 def request(url, headers=None):
@@ -68,7 +68,7 @@ def install_mcp(source):
 
 def prepare_source(tag, source):
     if version(tag) < AD5X_UPSTREAM_VERSION:
-        raise RuntimeError("PancakeSlicer v0.6.0 or newer is required for upstream AD5X support.")
+        raise RuntimeError("PancakeSlicer v0.6.7 or newer is required for upstream AD5X and native MCP support.")
     # Deliberate upstream handoff, not a fallback after a failed patch.
     # Fail closed if the LAN options disappear; the packaged runtime check
     # also exercises the actual server and the separately installed MCP.

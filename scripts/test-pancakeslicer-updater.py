@@ -31,13 +31,13 @@ class SourceTests(unittest.TestCase):
 
     def test_legacy_release_is_rejected_without_patching(self):
         with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
-            with self.assertRaisesRegex(RuntimeError, "v0.6.0 or newer"):
+            with self.assertRaisesRegex(RuntimeError, "v0.6.7 or newer"):
                 updater.prepare_source("v0.5.15", self.source)
             run.assert_not_called()
             mcp.assert_not_called()
 
     def test_native_ad5x_keeps_mcp_without_legacy_patch(self):
-        for tag in ("v0.6.0", "v0.6.1", "v1.0.0"):
+        for tag in ("v0.6.7", "v0.6.8", "v1.0.0"):
             with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
                 updater.prepare_source(tag, self.source)
                 run.assert_not_called()
@@ -47,7 +47,7 @@ class SourceTests(unittest.TestCase):
         (self.source / "server/printers.go").write_text(
             'json:"flashforge_ifs,omitempty" json:"ifs_slots,omitempty" json:"bed_leveling,omitempty"')
         with patch.object(updater, "install_mcp") as mcp:
-            updater.prepare_source("v0.6.5", self.source)
+            updater.prepare_source("v0.6.7", self.source)
             mcp.assert_called_once_with(self.source)
 
     def test_json_tag_missing_or_changed_is_rejected(self):
@@ -55,7 +55,7 @@ class SourceTests(unittest.TestCase):
             (self.source / "server/printers.go").write_text(
                 'json:"flashforge_ifs,omitempty" ' + tag + ' json:"bed_leveling,omitempty"')
             with self.assertRaisesRegex(RuntimeError, "Review upstream AD5X support"), patch.object(updater, "install_mcp") as mcp:
-                updater.prepare_source("v0.6.5", self.source)
+                updater.prepare_source("v0.6.7", self.source)
             mcp.assert_not_called()
 
     def test_mcp_hook_preserves_both_return_shapes(self):
@@ -89,7 +89,7 @@ class SourceTests(unittest.TestCase):
         (self.source / "web/src/components/SendDialog.tsx").write_text("bed_leveling")
         with patch.object(updater.subprocess, "run") as run, patch.object(updater, "install_mcp") as mcp:
             with self.assertRaisesRegex(RuntimeError, "Review upstream AD5X support"):
-                updater.prepare_source("v0.6.1", self.source)
+                updater.prepare_source("v0.6.7", self.source)
             run.assert_not_called()
             mcp.assert_not_called()
 
