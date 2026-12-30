@@ -12,7 +12,7 @@ services:
       - ${APP_DATA_DIR}/data:/data
     command: [sh, -ec, "chown 65532:65532 /data"]
   server:
-    image: ghcr.io/carter-scramlin/pancakeslicer-ad5x:0.6.0-ad5x.3@sha256:8aa84ac31ef5a99b71ec3d411622edab6925b7be80e58954aa50ae145a57a7a7
+    image: ghcr.io/carter-scramlin/pancakeslicer-ad5x:0.6.7-ad5x.6@sha256:1802b774e6b8e8485ab98ec8ef559092c46adfbf4c9b660baaf26de48c162078
     user: "65532:65532"
     init: true
     restart: on-failure
