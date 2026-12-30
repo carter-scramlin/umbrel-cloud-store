@@ -14,7 +14,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "cartercloud-pancakeslicer"
 IMAGE = "ghcr.io/zimengxiong/pancakeslicer"
-AD5X_REVISION = 5
+AD5X_REVISION = 6
 # PR #190 shipped in v0.6.0; the current MCP adapter targets v0.6.7's native MCP API.
 AD5X_UPSTREAM_VERSION = (0, 6, 7)
 
@@ -64,6 +64,7 @@ def install_mcp(source):
     lines[i] = lines[i].replace(handler, hooked, 1)
     router.write_text("".join(lines))
     shutil.copyfile(APP / "mcp.go", server / "cartercloud_mcp.go")
+    shutil.copyfile(APP / "mcp_test.go", server / "cartercloud_mcp_test.go")
 
 
 def prepare_source(tag, source):

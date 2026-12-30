@@ -22,9 +22,15 @@ const carterMCPHost = "cartercloud-pancakeslicer-mcp"
 const carterMCPProtocol = "2025-11-25"
 
 func (s *Server) carterMCP(next http.Handler) http.Handler {
-	token := strings.TrimSpace(os.Getenv("PANCAKE_MCP_TOKEN"))
-	// Upstream now has a native HTTP MCP route. Maintain CarterCloud's
-	// opt-in token requirement even when the native route is present.
+	rawToken, configured := os.LookupEnv("PANCAKE_MCP_TOKEN")
+	// Only CarterCloud's explicit Compose setting opts into this adapter.
+	// An ordinary upstream server retains its own native MCP/auth behavior.
+	// The CarterCloud package always supplies the variable, even if empty,
+	// so its opt-in token requirement and narrow tool set are unchanged.
+	if !configured {
+		return next
+	}
+	token := strings.TrimSpace(rawToken)
 	if len(token) < 32 {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/mcp" || r.URL.Path == "/mcp/models" {

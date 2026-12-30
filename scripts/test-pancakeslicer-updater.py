@@ -71,6 +71,8 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(router.read_text(), "func example() {\n\t" + after + "\n}\n")
             self.assertEqual((self.source / "server/cartercloud_mcp.go").read_bytes(),
                              (updater.APP / "mcp.go").read_bytes())
+            self.assertEqual((self.source / "server/cartercloud_mcp_test.go").read_bytes(),
+                             (updater.APP / "mcp_test.go").read_bytes())
 
     def test_mcp_hook_rejects_unreviewed_or_ambiguous_return(self):
         router = self.source / "server/http.go"
