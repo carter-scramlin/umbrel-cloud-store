@@ -149,13 +149,18 @@ function monitor() {
     paused = ["paused", "pause"].includes(d.status);
   return `<div class="two"><div class="view" id="monitorView"></div><div class="card progress" id="metrics">${metrics()}</div></div><div id="station">${slots()}</div><div id="queue">${queueCard()}</div>`;
 }
+function temperature(value, target = false) {
+  if (!Number.isFinite(value)) return "—";
+  const reading = (Math.abs(value) < 0.05 ? 0 : value).toFixed(1);
+  return (target ? reading.replace(/\.0$/, "") : reading) + "°C";
+}
 function metrics() {
   const d = state.printer,
     demo = d.mode === "demo",
     live = d.mode === "live",
     paused = ["paused", "pause"].includes(d.status);
-  const metric = (ic, label, a, b) =>
-    `<div class="metric">${icon(ic)}<div><small>${label}</small><div><b>${a ?? "—"}°</b> <small>/ ${b ?? "—"}°C</small></div></div></div>`;
+  const metric = (ic, label, current, target) =>
+    `<div class="metric">${icon(ic)}<div><small>${label}</small><b>${temperature(current)}</b><small>Target ${temperature(target, true)}</small></div></div>`;
   return `<div><div class="spread"><b>FlashForge AD5X</b>${badge(demo ? "Sample data" : live ? "LAN connected" : "Offline", demo ? "warn" : live ? "good" : "bad")}</div><h2>${esc(d.printFileName || d.reason || "Ready to print")}</h2></div><div>${stats(d)}</div><div class="metrics">${metric("Thermometer", "Nozzle", d.rightTemp, d.rightTargetTemp)}${metric("Heater", "Print bed", d.platTemp, d.platTargetTemp)}</div>
  <div class="group">${demo ? button("sample", "Slice this model", "Layers3", "primary grow") + button("go", "Library", "Library", "", "Library") : !live ? button("go", "Connection settings", "Settings", "", "Settings") : !state.policy.controls ? button("go", "Controls locked · Settings", "ShieldCheck", "grow", "Settings") : state.active ? button("action", paused ? "Resume" : "Pause", paused ? "Play" : "Pause", "primary grow", paused ? "continue" : "pause") + button("action", "Cancel", "Square", "danger", "cancel") : button("new", "Prepare a print", "Plus", "primary grow")}${live && state.active ? button("share", "", "Share2", "round") : ""}</div>`;
 }
@@ -452,7 +457,7 @@ function settings() {
     p = state.policy;
   return `<div class="two half"><div class="stack"><div class="card"><h2>Stock firmware</h2><p class="sub">FlashForge AD5X · ${esc(d.firmwareVersion || "Unknown")} · ${d.mode}</p>${d.mode === "demo" ? button("connect", "Pair printer", "Wifi", "primary") : button("disconnect", "Disconnect", "Unplug", "danger")}</div>
  <div class="card"><h2>Camera</h2><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("checkVision", "Test detection", "Camera") + button("clearCam", "Remove camera", "X", "flat") : ""}</div>
- <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.3.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
+ <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.3.1", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
  <div class="stack"><div class="card"><h2>Monitoring & safety</h2>${form(
    "settings",
    check("Enable supervised printer controls", "controls", p.controls) +
@@ -692,7 +697,7 @@ async function act(a, id) {
     const blob = await api("android", "GET", null, "blob");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "Layerdock-0.3.0.apk";
+    link.download = "Layerdock-0.3.1.apk";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     return;
