@@ -2,11 +2,11 @@ manifestVersion: 2.0
 id: cartercloud-layerdock
 category: utilities
 name: Layerdock
-version: "0.4.0"
+version: "0.4.1"
 tagline: Slice in four colors and monitor your FlashForge AD5X
 description: >-
   Pair a stock FlashForge AD5X over your LAN, check all four IFS slots,
-  track spare spools and prepare plates with a local Orca-based slicer.
+  track spare spools and prepare plates with PancakeSlicer on Umbrel.
   Search over 2,000 models, preview parts and save camera timelapses on
   Umbrel. An optional camera enables experimental local failure detection.
 
@@ -15,23 +15,22 @@ description: >-
   IP address, serial number and LAN access code. Use the initial password
   shown in Umbrel. Download the signed Android app and pair your phone
   from Settings. First startup needs internet access and can take several
-  minutes. A private PancakeSlicer instance is included.
+  minutes. Requires the Carter Cloud PancakeSlicer app.
 
 
   This preview has not been validated on a physical printer. Printer controls,
   job dispatch and automatic actions start disabled. Inspect G-code before
   use and supervise printing. Keep firmware safety protections enabled.
 releaseNotes: >-
-  Android now centers your model and lets you choose a loaded color and
-  print quality with a tap. Keep a draft, arrange up to eight parts and
-  open Edit part for both X and Y coordinates. Find detailed options
-  under Advanced settings. Update when the printer is idle, then open
-  Settings in the web dashboard and install the signed 0.4.0 APK over 0.3.x.
+  Layerdock now uses the required Carter Cloud PancakeSlicer app on this
+  Umbrel. Install or start PancakeSlicer before updating. Web and Android
+  send plates to the same engine automatically. Layerdock no longer runs
+  a second slicer. Keep the signed 0.4.0 Android app. Update while idle.
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-layerdock
 repo: https://github.com/carter-scramlin/umbrel-cloud-store
 support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
-dependencies: []
+dependencies: [cartercloud-pancakeslicer]
 port: 8400
 gallery:
   - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-layerdock/monitor.png
@@ -44,6 +43,10 @@ submission: https://github.com/carter-scramlin/umbrel-cloud-store
 storage:
   dataRoot: data
 environment:
+  - name: PANCAKE_TOKEN
+    services: [server]
+    default: ""
+    note: Leave blank for the default PancakeSlicer installation. If API authentication is enabled, use a PancakeSlicer API token with slice access. The MCP token is separate.
   - name: ENABLE_DISPATCH
     services: [server]
     default: "0"

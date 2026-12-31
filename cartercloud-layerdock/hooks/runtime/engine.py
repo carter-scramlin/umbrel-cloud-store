@@ -166,25 +166,41 @@ def mapping(slots):
     ]
 
 
+def umbrel_url():
+    return os.getenv("UMBREL_PANCAKE_URL", "").rstrip("/")
+
+
 def api(external=False):
-    base = (
-        os.getenv("PANCAKE_URL", "")
-        if external
-        else os.getenv("ENGINE_URL", "http://slicer:6868")
-    )
-    need(base.startswith(("http://", "https://")), "Set PANCAKE_URL on the host first")
-    token = (
-        os.getenv("PANCAKE_TOKEN", "") if external else os.getenv("ENGINE_TOKEN", "")
-    )
+    headers = {}
+    if base := umbrel_url():
+        # Route directly over Umbrel's Docker network. The service name is
+        # not an HTTP host accepted by PancakeSlicer's default allowlist.
+        headers["Host"] = "umbrel.local:6868"
+        token = os.getenv("PANCAKE_TOKEN", "")
+    elif external:
+        base = os.getenv("PANCAKE_URL", "")
+        token = os.getenv("PANCAKE_TOKEN", "")
+    else:
+        base = os.getenv("ENGINE_URL", "http://slicer:6868")
+        token = os.getenv("ENGINE_TOKEN", "")
+    need(base.startswith(("http://", "https://")), "Check the PancakeSlicer URL")
+    if token:
+        headers["Authorization"] = "Bearer " + token
     return httpx.Client(
         base_url=base.rstrip("/") + "/api/v1/",
         timeout=65,
         trust_env=False,
-        headers={"Authorization": "Bearer " + token} if token else {},
+        headers=headers,
     )
 
 
 def unpack(r):
+    if umbrel_url() and r.status_code in (401, 403):
+        raise Invalid("Check the PancakeSlicer API token in Layerdock’s Umbrel settings.")
+    if umbrel_url() and r.status_code == 421:
+        raise Invalid("Keep umbrel.local in PancakeSlicer’s allowed hosts on Umbrel.")
+    if r.status_code == 429:
+        raise Invalid("PancakeSlicer is busy. Wait for a free slot and slice again.")
     need(
         r.is_success,
         "Slicer rejected the request. Check profile, placement and engine permissions.",
@@ -193,6 +209,18 @@ def unpack(r):
 
 
 def slice_plate(spec, root, path):
+    try:
+        return _slice_plate(spec, root, path)
+    except httpx.RequestError as exc:
+        if not umbrel_url():
+            raise
+        raise Invalid(
+            "Cannot reach PancakeSlicer. Check that it is running on Umbrel, "
+            "then check its jobs before retrying."
+        ) from exc
+
+
+def _slice_plate(spec, root, path):
     files = []
     objects = []
     slots = spec["slots"]

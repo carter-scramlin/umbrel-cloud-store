@@ -16,8 +16,8 @@ Portainer installation is required.
 
 Install **Layerdock** for a stock FlashForge AD5X. Open it with the app
 password shown in Umbrel, try the sample model or connect your printer.
-Layerdock includes its own local slicer. Controls and automatic actions
-start disabled.
+Layerdock requires the **PancakeSlicer** app from Carter Cloud. Start it
+before updating Layerdock. Controls and automatic actions start disabled.
 
 Existing installations can use **App Store → Updates → Layerdock**. Wait for print jobs to finish before updating. The signed Android app is available in Layerdock Settings.
 

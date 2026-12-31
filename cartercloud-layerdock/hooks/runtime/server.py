@@ -686,7 +686,8 @@ def dashboard():
         ),
         automation=automation,
         dispatch=dispatch,
-        bridge=bool(os.getenv("PANCAKE_URL")),
+        umbrelSlicer=bool(engine.umbrel_url()),
+        bridge=bool(os.getenv("PANCAKE_URL")) and not engine.umbrel_url(),
         sharing=bool(get("settings", "guest", {}).get("expires", 0) > now()),
         push=bool(vault("push") or os.getenv("NTFY_URL")),
     )
@@ -1010,6 +1011,8 @@ class Plate(BaseModel):
 def enqueue(data: Plate):
     d = snapshot()
     need(d["mode"] != "offline", "Wait for current IFS data")
+    if engine.umbrel_url():
+        data.external = False  # Older clients can submit saved bridge preferences.
     need(
         not data.external or os.getenv("PANCAKE_URL"), "External slicer not configured"
     )

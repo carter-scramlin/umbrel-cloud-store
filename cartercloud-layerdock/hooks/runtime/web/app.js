@@ -438,8 +438,8 @@ function prepare() {
    slicing.layer,
  )}${field("Infill (%)", "infill", "number", slicing.infill, "required min=0 max=100")}</div>
  <details class="advanced"><summary>Walls, infill, speed & adhesion</summary><div class="fields block">${advanced()}</div></details>
- ${check("Generate supports", "supports", slicing.supports)}${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${check("Use external PancakeSlicer", "external", slicing.external, !state.bridge)}
- <small>Stock 0.4 mm nozzle · Planar slicing · One color per part. ${state.bridge ? "" : "Set PANCAKE_URL to enable the bridge."}</small>`,
+ ${check("Generate supports", "supports", slicing.supports)}${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${state.bridge ? check("Use external PancakeSlicer", "external", slicing.external) : ""}
+ <small>${state.umbrelSlicer ? "PancakeSlicer on Umbrel · " : ""}Stock 0.4 mm nozzle · Planar slicing · One color per part.</small>`,
    parts.length ? "Slice plate" : "",
  )}</section></div><div id="queue">${queueCard()}</div>`;
 }
