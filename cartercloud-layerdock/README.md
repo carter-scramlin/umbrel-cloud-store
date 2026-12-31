@@ -1,6 +1,6 @@
 # Layerdock for FlashForge AD5X
 
-Layerdock 0.3.1 is a preview for stock firmware. It includes a local Orca-based slicer and stores its own settings, models, jobs and timelapses. You can install it alongside Carter Cloud PancakeSlicer, AD5X Link and Forge Bridge. Only one app should control a given printer at a time.
+Layerdock 0.4.0 is a preview for stock firmware. It includes a local Orca-based slicer and stores its own settings, models, jobs and timelapses. You can install it alongside Carter Cloud PancakeSlicer, AD5X Link and Forge Bridge. Only one app should control a given printer at a time.
 
 ![Layerdock monitor with the sample Helix planter and four IFS slots](monitor.png)
 
@@ -8,7 +8,7 @@ Layerdock 0.3.1 is a preview for stock firmware. It includes a local Orca-based 
 
 Wait until printing, slicing and timelapse encoding have finished. Back up important data before updating. In Umbrel open **App Store → Updates**, find **Layerdock** and choose **Update**. You can also open its page in **Carter Cloud**. If the old version is still listed, allow time for Umbrel to sync the community store and reopen the App Store.
 
-Keep the existing installation. Uninstalling can remove your data. The update keeps the same app ID, port, data locations and app password. Allow several minutes with internet access for startup. Reopen Layerdock and sign in again if prompted. Verify the update by looking for **Settings → Download APK · 0.3.1**. If you previously applied the private runtime update, your changed password still works.
+Keep the existing installation. Uninstalling can remove your data. The update keeps the same app ID, port, data locations and app password. Allow several minutes with internet access for startup. Reopen Layerdock and sign in again if prompted. Verify the update by looking for **Settings → Download APK · 0.4.0**. If you previously applied the private runtime update, your changed password still works.
 
 ## First run
 
@@ -20,14 +20,18 @@ Keep the existing installation. Uninstalling can remove your data. The update ke
 
 For monitoring, add a LAN JPEG or MJPEG camera in **Settings**. Confirmed completed prints can produce MP4 timelapses. **Library → Discover models** searches 2,293 distinct STL files from Gridfinity, NASA, BCN3D and Voron. Preview or save a file directly. Check its source license and units. Model import also works with accessible direct public links. For protected or dynamic downloads, get the file from the original site and upload it in **Library**.
 
+## Prepare a print on Android
+
+Open **Slice** and choose a model. Layerdock centers it on the plate. Tap a loaded color and a quality preset, then **Slice plate**. Find X and Y under **Edit part** and detailed controls under **Advanced settings**. The phone saves your draft. **Clear** keeps the models in your library. The preview shows part footprints only. Verify purge tower clearance and toolpaths before starting a print.
+
 ## Android and sign-in
 
-1. In the updated dashboard choose **Settings → Download APK** on your phone. Android 8 or newer is required. Install 0.3.1 over the signed 0.3.0 app to keep your existing pairing. If the development APK is installed, remove that phone app first because the release certificate changed. This removes its local pairing.
+1. In the updated dashboard choose **Settings → Download APK** on your phone. Android 8 or newer is required. Install 0.4.0 over your signed 0.3.x app to keep your existing pairing. If the development APK is installed, remove that phone app first because the release certificate changed. This removes its local pairing.
 2. On another screen open **Settings → Pair phone**. Enter a trusted private HTTPS address or your Umbrel Tailscale IPv4 address such as `http://100.80.10.20:8400`. For HTTP, connect the phone to the same tailnet first. Verify the host and restrict access to your devices.
 3. In the Android app tap **Scan pairing QR** and confirm the address. Codes work once for two minutes. Keep them private.
 4. **Settings → Change password** replaces the initial password. This signs out all devices and revokes phone keys, guest links and push registration. Pair the phone again after changing it.
 
-The [signed APK](hooks/runtime/Layerdock.apk) has SHA-256 `3bdb2be592527c3569f289819eab8160086f84225c765092d511810a6ca5d830`.
+The [signed APK](hooks/runtime/Layerdock.apk) has SHA-256 `6071983e30ff63bf7c8b63c0540cd962b1b4e99870904b6f8a2226017cbaffd9`.
 
 ## Safety
 

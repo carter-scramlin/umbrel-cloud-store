@@ -656,7 +656,7 @@ def android():
     need(apk.is_file(), "APK missing from this deployment")
     return FileResponse(
         apk,
-        filename="Layerdock-0.3.1.apk",
+        filename="Layerdock-0.4.0.apk",
         media_type="application/vnd.android.package-archive",
     )
 
