@@ -74,7 +74,7 @@ def download(url, cap, robots=False):
     with httpx.stream(
         "GET",
         url,
-        headers={"User-Agent": "Layerdock/0.2 (+local model importer)"},
+        headers={"User-Agent": "Layerdock/0.3 (+local model importer)"},
         timeout=9,
         trust_env=False,
     ) as r:

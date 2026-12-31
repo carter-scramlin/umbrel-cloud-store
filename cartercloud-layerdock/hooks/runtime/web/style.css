@@ -797,3 +797,44 @@ code {
     padding: 22px;
   }
 }
+.results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
+  gap: 14px;
+}
+.result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid #dee7ef;
+  border-radius: 16px;
+  background: linear-gradient(140deg, #f1f6fc, white);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.result b {
+  font-size: 17px;
+}
+.result a {
+  font-size: 13px;
+  color: #3462a7;
+  margin-bottom: 8px;
+}
+.result .group {
+  margin-top: auto;
+}
+.advanced {
+  border: 1px solid #dae4ed;
+  border-radius: 12px;
+  padding: 14px;
+  background: #f8fafc;
+}
+.advanced summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.advanced .fields {
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+}

@@ -225,6 +225,18 @@ def slice_plate(spec, root, path):
             settings={
                 "filament_colour": [s["color"] for s in slots],
                 "sparse_infill_density": str(spec["infill"]) + "%",
+                "sparse_infill_pattern": spec.get("pattern", "gyroid"),
+                "wall_loops": str(spec.get("walls", 3)),
+                "top_shell_layers": str(spec.get("top", 5)),
+                "bottom_shell_layers": str(spec.get("bottom", 4)),
+                "brim_type": "outer_only" if spec.get("brim") else "no_brim",
+                "brim_width": str(spec.get("brim", 0)),
+                "seam_position": spec.get("seam", "aligned"),
+                "outer_wall_speed": str(spec.get("outerSpeed", 80)),
+                "support_type": spec.get("supportStyle", "normal(auto)"),
+                "support_on_build_plate_only": "1"
+                if spec.get("buildPlateOnly", True)
+                else "0",
                 "enable_support": "1" if spec["supports"] else "0",
             },
             force_planar=True,

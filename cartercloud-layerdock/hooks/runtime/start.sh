@@ -14,7 +14,7 @@ if [ ! -d "$target" ]; then
         python -m pip install --disable-pip-version-check --no-cache-dir \
             --only-binary=:all: --require-hashes --timeout 90 --no-compile \
             --target "$stage/lib" -r /app/requirements.lock
-        PYTHONPATH="$stage/lib" python -c 'import fastapi, http_ece, media, engine, onnxruntime, uvicorn, imageio_ffmpeg'
+        PYTHONPATH="$stage/lib" python -c 'import fastapi, http_ece, media, engine, onnxruntime, uvicorn, imageio_ffmpeg, qrcode, access, discover'
     )
     mv "$stage/lib" "$target"
     rmdir "$stage"

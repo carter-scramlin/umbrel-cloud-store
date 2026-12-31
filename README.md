@@ -19,7 +19,9 @@ password shown in Umbrel, try the sample model or connect your printer.
 Layerdock includes its own local slicer. Controls and automatic actions
 start disabled.
 
-[Setup, hardware requirements and safety](cartercloud-layerdock/README.md)
+Existing installations can use **App Store → Updates → Layerdock**. Wait for print jobs to finish before updating. The signed Android app is available in Layerdock Settings.
+
+[Setup, updates, hardware requirements and safety](cartercloud-layerdock/README.md)
 
 ## Forge Bridge
 

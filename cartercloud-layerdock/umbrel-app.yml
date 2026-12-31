@@ -2,25 +2,36 @@ manifestVersion: 2.0
 id: cartercloud-layerdock
 category: utilities
 name: Layerdock
-version: "0.2.0"
+version: "0.3.0"
 tagline: Slice in four colors and monitor your FlashForge AD5X
 description: >-
   Pair a stock FlashForge AD5X over your LAN, check all four IFS slots,
   track spare spools and prepare plates with a local Orca-based slicer.
-  Preview 3D models, follow print progress and save camera timelapses on
+  Search over 2,000 models, preview parts and save camera timelapses on
   Umbrel. An optional camera enables experimental local failure detection.
 
 
   Start with the included sample model or connect your printer using its
-  IP address, serial number and LAN access code. Use the Layerdock password
-  shown in Umbrel. First startup needs internet access and can take several
+  IP address, serial number and LAN access code. Use the initial password
+  shown in Umbrel. Download the signed Android app and pair your phone
+  from Settings. First startup needs internet access and can take several
   minutes. A private PancakeSlicer instance is included.
 
 
   This preview has not been validated on a physical printer. Printer controls,
   job dispatch and automatic actions start disabled. Inspect G-code before
   use and supervise printing. Keep firmware safety protections enabled.
-releaseNotes: Initial Carter Cloud release with a sample workspace, local slicing, four-slot filament tracking and print monitoring.
+releaseNotes: >-
+  Update in place after prints and slices finish. Your models, printer
+  pairing, filament and history stay on Umbrel. Allow a few minutes for
+  startup with internet access. Sign in with your existing password.
+
+
+  New in 0.3.0 are advanced slicing controls, direct imports from four
+  model collections, a camera detection test, improved failure detection,
+  password changes, QR pairing and HTTP over Tailscale. Download the signed
+  Android app in Settings. If you installed the 0.2 development APK, remove
+  it from your phone before installing the signed version.
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-layerdock
 repo: https://github.com/carter-scramlin/umbrel-cloud-store

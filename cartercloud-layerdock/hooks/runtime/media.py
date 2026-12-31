@@ -1,4 +1,5 @@
-import io, os, shutil, subprocess, time
+import io, os, shutil, subprocess, time, math, hashlib, threading
+from collections import deque
 from pathlib import Path
 import httpx
 from PIL import Image, ImageOps
@@ -36,12 +37,45 @@ def frames(url):
                 yield image
 
 
+class Evidence:
+    """Require recent, distinct frames and a fresh positive to confirm a warning."""
+
+    def __init__(self):
+        self.window = deque(maxlen=4)
+        self.clear()
+
+    def clear(self):
+        self.window.clear()
+        self.label = "Waiting for camera"
+
+    def observe(self, raw, score, stamp):
+        code = hashlib.sha256(raw).digest()
+        if (
+            score is None
+            or not math.isfinite(score)
+            or any(row[0] == code for row in self.window)
+        ):
+            self.clear()
+            self.label = "Check camera"
+            return False
+        if self.window and stamp - self.window[-1][1] > max(
+            12, 2 * float(os.getenv("SAMPLE_SECONDS", "4"))
+        ):
+            self.clear()
+        high = score >= 0.70
+        self.window.append((code, stamp, high))
+        hits = sum(x[2] for x in self.window)
+        self.label = f"Possible failure · {hits}/3" if high else "Monitoring"
+        return high and hits >= 3
+
+
 class Camera:
     def __init__(self):
         self.url = ""
         self.latest = (0, None)
         self.score = None
         self.session = None
+        self.lock = threading.Lock()
         self.label = "Disabled"
 
     def capture(self):
@@ -70,12 +104,22 @@ class Camera:
             return raw
 
     def predict(self, raw):
+        with self.lock:
+            return self._predict(raw)
+
+    def _predict(self, raw):
         import onnxruntime as ort, numpy as np
 
         if self.session is None:
             opt = ort.SessionOptions()
             opt.intra_op_num_threads = int(os.getenv("ORT_THREADS", "1"))
             opt.inter_op_num_threads = 1
+            model = Path(__file__).with_name("failure.onnx")
+            need(
+                hashlib.sha256(model.read_bytes()).hexdigest()
+                == "6416a94903810842313614260ba6d6800edb284e4c080970cc395b917891debb",
+                "Vision model integrity error",
+            )
             self.session = ort.InferenceSession(
                 str(Path(__file__).with_name("failure.onnx")),
                 opt,
@@ -90,6 +134,7 @@ class Camera:
             return None
         x = np.ascontiguousarray(arr[:, :, ::-1].transpose(2, 0, 1)[None] / 255.0)
         logits = self.session.run(None, {self.session.get_inputs()[0].name: x})[0][0]
+        need(logits.shape == (2,) and np.isfinite(logits).all(), "Invalid model output")
         p = np.exp(logits - logits.max())
         return round(float(p[1] / p.sum()), 4)
 

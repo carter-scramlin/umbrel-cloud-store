@@ -2,9 +2,9 @@
 
 import os, json, sqlite3, threading, secrets, shutil, time, re, hashlib, queue
 from pathlib import Path
+from typing import Literal
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
 from pydantic import BaseModel, Field
-import engine, printer, media, catalog, base64
+import engine, printer, media, catalog, base64, access, discover
 from engine import need, Invalid
 
 root = Path(os.getenv("DATA", "./data"))
@@ -435,7 +435,7 @@ def watch():
     last_capture = 0
     last_alert = 0
     count = 0
-    votes = deque(maxlen=4)
+    votes = media.Evidence()
     while True:
         time.sleep(1)
         try:
@@ -491,9 +491,10 @@ def watch():
             if score is None:
                 votes.clear()
             else:
-                votes.append(score >= 0.98)
+                confirmed = votes.observe(raw, score, t)
+                cam.label = votes.label
                 if (
-                    sum(votes) >= 3
+                    confirmed
                     and (not last_alert or t - last_alert > 300)
                     and job == active
                     and policy["vision"]
@@ -565,12 +566,23 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+auth = access.Access(key, get, put)
+
+
+def bearer(req):
+    value = req.headers.get("authorization", "")
+    return value[7:] if value.startswith("Bearer ") else ""
+
+
 @app.middleware("http")
 async def protect(req: Request, next):
     path = req.url.path
-    if path.startswith("/api/"):
-        token = req.headers.get("authorization", "").removeprefix("Bearer ")
-        if not secrets.compare_digest(token.encode(), key):
+    if path.startswith("/api/") and path != "/api/mobile/claim":
+        from starlette.concurrency import run_in_threadpool
+
+        if not await run_in_threadpool(
+            auth.accepts, bearer(req), path.startswith("/api/account/")
+        ):
             return JSONResponse({"detail": "Enter your owner key"}, 401)
     if req.method == "POST" and int(req.headers.get("content-length") or "0") > (
         engine.LIMIT if path == "/api/models" else 65536
@@ -598,15 +610,55 @@ async def unavailable(req, exc):
     )
 
 
+class Credentials(BaseModel):
+    password: str = Field(max_length=128)
+    current: str = Field(default="", max_length=128)
+
+
 @app.post("/unlock")
-def unlock(req: Request):
-    password = os.getenv("LAYERDOCK_PASSWORD", "")
-    supplied = req.headers.get("authorization", "")
-    if not password or not secrets.compare_digest(
-        supplied.encode(), ("Bearer " + password).encode()
-    ):
-        raise HTTPException(401, "Check the app password in Umbrel")
-    return {"key": key.decode()}
+def unlock(data: Credentials):
+    return auth.login(data.password)
+
+
+@app.post("/api/account/password")
+def password(data: Credentials):
+    result = auth.change(data.current, data.password)
+    remove("settings", "guest")
+    remove("vault", "push")
+    return result
+
+
+@app.post("/api/account/logout")
+def logout(req: Request):
+    with auth.lock:
+        auth.sessions.pop(access.digest(bearer(req)), None)
+        auth.ticket = None
+    return {}
+
+
+class Mobile(BaseModel):
+    origin: str = Field(max_length=220)
+
+
+@app.post("/api/account/qr")
+def qr(data: Mobile, req: Request):
+    return auth.issue(data.origin, bearer(req))
+
+
+@app.post("/api/mobile/claim")
+def claim(req: Request):
+    return auth.claim(bearer(req))
+
+
+@app.get("/api/android")
+def android():
+    apk = web.parent / "Layerdock.apk"
+    need(apk.is_file(), "APK missing from this deployment")
+    return FileResponse(
+        apk,
+        filename="Layerdock-0.3.0.apk",
+        media_type="application/vnd.android.package-archive",
+    )
 
 
 @app.get("/health")
@@ -730,6 +782,18 @@ def setup_camera(data: Camera):
     return {}
 
 
+@app.post("/api/vision/check")
+def check_frame():
+    raw = cam.frame()
+    need(raw, "Connect a camera and check its live feed first")
+    try:
+        score = cam.predict(raw)
+    except Exception:
+        raise Invalid("Inference unavailable. Verify the ONNX package and model.")
+    need(score is not None, "Image too dark, bright or flat. Adjust the camera.")
+    return dict(score=score)
+
+
 @app.get("/api/frame")
 def frame():
     raw = cam.frame()
@@ -799,6 +863,39 @@ def add_model(name, raw, source=""):
             triangles=(len(data) - 84) // 50,
         ),
     )
+
+
+@app.get("/api/discover")
+def search(q: str = "", start: int = 0):
+    need(0 <= start <= 100000 and len(q) <= 160, "Check your search")
+    return discover.search(q, start)
+
+
+@app.get("/api/discover/{id}")
+def preview(id: str):
+    data, _ = engine.mesh("preview.stl", discover.download(id))
+    return Response(bytes(data), media_type="model/stl")
+
+
+@app.post("/api/discover/{id}")
+def collect(id: str, fit: bool = False):
+    record = discover.entry(id)
+    source = record["source"] + ("#fit-150" if fit else "")
+    for m in items("model", 1000):
+        if m.get("source") == source and m.get("size"):
+            return m
+    raw = discover.download(id)
+    name = record["name"]
+    if fit:
+        import struct
+
+        raw, size = engine.mesh("source.stl", raw)
+        factor = 150 / max(size)
+        for pos in range(96, len(raw), 50):
+            xyz = struct.unpack_from("<9f", raw, pos)
+            struct.pack_into("<9f", raw, pos, *(v * factor for v in xyz))
+        name += " (150 mm)"
+    return add_model(name + ".stl", raw, source)
 
 
 @app.post("/api/models")
@@ -888,6 +985,23 @@ class Plate(BaseModel):
     parts: list[Part] = Field(min_length=1, max_length=8)
     layer: str = Field(default="0.20", pattern=r"^0\.(16|20|24)$")
     infill: int = Field(default=15, ge=0, le=100)
+    pattern: Literal[
+        "gyroid",
+        "grid",
+        "rectilinear",
+        "honeycomb",
+        "cubic",
+        "adaptivecubic",
+        "crosshatch",
+    ] = "gyroid"
+    walls: int = Field(default=3, ge=1, le=10)
+    top: int = Field(default=5, ge=0, le=15)
+    bottom: int = Field(default=4, ge=1, le=15)
+    brim: int = Field(default=0, ge=0, le=12)
+    seam: Literal["aligned", "nearest", "back", "random"] = "aligned"
+    outerSpeed: int = Field(default=80, ge=20, le=150)
+    supportStyle: Literal["normal(auto)", "tree(auto)"] = "normal(auto)"
+    buildPlateOnly: bool = True
     supports: bool = False
     external: bool = False
 

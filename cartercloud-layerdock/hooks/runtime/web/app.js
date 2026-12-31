@@ -97,7 +97,7 @@ const form = (id, body, action) =>
   `<form id="${id}" class="stack">${body}<div class="err" role="alert"></div>${action ? submit(action) : ""}</form>`;
 function login() {
   $("layout").innerHTML =
-    `<div class="login"><div class="card">${brand}<h1>Open your studio</h1><p class="sub">Use the default password shown for Layerdock in Umbrel.</p>${form("login", field("Umbrel app password", "key", "password", "", 'required autofocus autocomplete="current-password"'), "Unlock studio")}</div></div>`;
+    `<div class="login"><div class="card">${brand}<h1>Open your studio</h1><p class="sub">Sign in with your Layerdock password.</p>${form("login", field("Password", "key", "password", "", 'required autofocus autocomplete="current-password"'), "Unlock studio")}<details class="block"><summary>First time here?</summary><p class="sub">Use the default app password shown in Umbrel or your standalone server’s owner key. Change it in Settings after signing in.</p></details></div></div>`;
 }
 function dialog(title, content) {
   modal.innerHTML = `<div class="spread"><h2>${esc(title)}</h2>${button("Close", "", "X", "flat")}</div>${content}`;
@@ -280,9 +280,41 @@ function editSpool(id, slot) {
 
 function library() {
   return `<section class="card"><div class="spread"><h2>My models</h2><div class="group">${button("source", "Import link", "Link2")}${button("picker", "Upload model", "Upload", "primary")}</div></div>
- <div class="block">${control("search", "search", query, 'id="search" placeholder="Search local models and bookmarks"')}</div><div class="spread block"><small>Find more models on</small><div class="group" id="providers"></div></div><div id="libraryRows" class="block"></div></section>${queueCard()}`;
+ <div class="block">${control("search", "search", query, 'id="search" maxlength="150" placeholder="Find a model, collection or saved file"')}</div><div class="spread block"><small>Find more models on</small><div class="group" id="providers"></div></div><div id="libraryRows" class="block"></div></section><section class="card block"><div class="spread"><h2>Discover models</h2><small id="matchCount"></small></div><div class="group block">${["Gridfinity", "NASA", "Robotics", "Voron"].map((x) => button("topic", x, "", "", x)).join("")}</div><div id="discover" class="block"></div></section>${queueCard()}`;
+}
+let searchTimer,
+  searchSeq = 0,
+  found = [];
+async function discover(start = 0) {
+  const seq = ++searchSeq;
+  try {
+    const r = await api(
+      "discover?q=" + encodeURIComponent(query) + "&start=" + start,
+    );
+    if (seq !== searchSeq || !$("discover")) return;
+    found = r.items;
+    $("matchCount").textContent = r.total + " available";
+    $("discover").innerHTML =
+      '<div class="results">' +
+      (found
+        .map(
+          (m) =>
+            `<div class="result"><small>${esc(m.collection)} · ${(m.bytes / 1048576).toFixed(2)} MB</small><b>${esc(m.name)}</b><a href="${esc(m.source)}" target="_blank" rel="noreferrer">Source · ${esc(m.license)}</a><div class="group">${button("inspect", "Preview", "Box", "", m.id)}${button("collect", "Save", "Download", "primary", m.id)}</div></div>`,
+        )
+        .join("") ||
+        "<p>No matches in the directory. Try another keyword.</p>") +
+      '</div><div class="group block">' +
+      (start ? button("more", "Previous", "", "", start - 12) : "") +
+      (start + 12 < r.total ? button("more", "Next", "", "", start + 12) : "") +
+      "</div>";
+  } catch (e) {
+    if ($("discover")) $("discover").textContent = e.message;
+  }
 }
 function filter() {
+  clearTimeout(searchTimer);
+  searchSeq++;
+  searchTimer = setTimeout(() => discover(), 240);
   const q = encodeURIComponent(query);
   $("providers").innerHTML =
     `<a class="btn" href="https://www.printables.com/search/models?q=${q}" target="_blank" rel="noreferrer">Printables ${icon("ExternalLink")}</a><a class="btn" href="https://makerworld.com/en/search/models?keyword=${q}" target="_blank" rel="noreferrer">MakerWorld ${icon("ExternalLink")}</a>`;
@@ -328,6 +360,51 @@ function addPart(id) {
   }
   go("Prepare");
 }
+const extra = [
+  [
+    "pattern",
+    "Infill pattern",
+    [
+      "gyroid",
+      "grid",
+      "rectilinear",
+      "honeycomb",
+      "cubic",
+      "adaptivecubic",
+      "crosshatch",
+    ],
+  ],
+  ["seam", "Seam", ["aligned", "nearest", "back", "random"]],
+  ["walls", "Wall loops", 3, 1, 10],
+  ["outerSpeed", "Outer wall (mm/s)", 80, 20, 150],
+  ["top", "Top layers", 5, 0, 15],
+  ["bottom", "Bottom layers", 4, 1, 15],
+  ["brim", "Brim width (mm)", 0, 0, 12],
+  ["supportStyle", "Support style", ["normal(auto)", "tree(auto)"]],
+];
+function advanced() {
+  return extra
+    .map(([k, title, v, min, max]) =>
+      Array.isArray(v)
+        ? select(
+            title,
+            k,
+            v.map((x) => [
+              x,
+              x.replace("(auto)", "").replace(/^./, (c) => c.toUpperCase()),
+            ]),
+            slicing[k] || v[0],
+          )
+        : field(
+            title,
+            k,
+            "number",
+            slicing[k] ?? v,
+            `required min="${min}" max="${max}"`,
+          ),
+    )
+    .join("");
+}
 function prepare() {
   const available = state.printer.slots.filter((x) => x.loaded);
   const local = state.models.filter((m) => m.size);
@@ -355,7 +432,8 @@ function prepare() {
    ["0.16", "0.20", "0.24"].map((v) => [v, v + " mm"]),
    slicing.layer,
  )}${field("Infill (%)", "infill", "number", slicing.infill, "required min=0 max=100")}</div>
- ${check("Generate supports", "supports", slicing.supports)}${check("Use external PancakeSlicer", "external", slicing.external, !state.bridge)}
+ <details class="advanced"><summary>Walls, infill, speed & adhesion</summary><div class="fields block">${advanced()}</div></details>
+ ${check("Generate supports", "supports", slicing.supports)}${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${check("Use external PancakeSlicer", "external", slicing.external, !state.bridge)}
  <small>Stock 0.4 mm nozzle · Planar slicing · One color per part. ${state.bridge ? "" : "Set PANCAKE_URL to enable the bridge."}</small>`,
    parts.length ? "Slice plate" : "",
  )}</section></div><div id="queue">${queueCard()}</div>`;
@@ -373,8 +451,8 @@ function settings() {
   const d = state.printer,
     p = state.policy;
   return `<div class="two half"><div class="stack"><div class="card"><h2>Stock firmware</h2><p class="sub">FlashForge AD5X · ${esc(d.firmwareVersion || "Unknown")} · ${d.mode}</p>${d.mode === "demo" ? button("connect", "Pair printer", "Wifi", "primary") : button("disconnect", "Disconnect", "Unplug", "danger")}</div>
- <div class="card"><h2>Camera</h2><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("clearCam", "Remove camera", "X", "flat") : ""}</div>
- <div class="card"><h2>Remote access</h2><p class="sub">Use your private Tailscale Serve HTTPS address on authorized devices. Never expose printer ports.</p>${button("mobileKey", "Show mobile key", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
+ <div class="card"><h2>Camera</h2><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("checkVision", "Test detection", "Camera") + button("clearCam", "Remove camera", "X", "flat") : ""}</div>
+ <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.3.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
  <div class="stack"><div class="card"><h2>Monitoring & safety</h2>${form(
    "settings",
    check("Enable supervised printer controls", "controls", p.controls) +
@@ -444,7 +522,7 @@ function render() {
       ? "Vision · " +
         state.camera.vision +
         (state.camera.score != null
-          ? " · " + Math.round(state.camera.score * 100) + "% risk"
+          ? " · " + Math.round(state.camera.score * 100) + "% failure score"
           : "")
       : state.printer.mode === "demo"
         ? "Drag to orbit · Scroll to zoom"
@@ -564,13 +642,72 @@ async function act(a, id) {
     return editSpool(id, a === "weight" ? id : 0);
   if (a === "source") return source(id);
   if (a === "alerts") return dialog("Notifications", eventLog());
-  if (a === "mobileKey")
+  if (a === "password")
     return dialog(
-      "Mobile owner key",
-      '<p class="sub">This key gives full control. Use it only in your own Layerdock app over private HTTPS.</p>' +
-        field("Owner key", "mobileKey", "text", key, "readonly"),
+      "Change password",
+      form(
+        "password",
+        field(
+          "Current password",
+          "current",
+          "password",
+          "",
+          "required autocomplete=current-password",
+        ) +
+          field(
+            "New password",
+            "password",
+            "password",
+            "",
+            "required minlength=12 maxlength=128 autocomplete=new-password",
+          ) +
+          field(
+            "Confirm password",
+            "confirm",
+            "password",
+            "",
+            "required autocomplete=new-password",
+          ) +
+          "<small>Use 12 or more characters. This signs out all devices and revokes active guest links.</small>",
+        "Save and sign out",
+      ),
     );
+  if (a === "phone")
+    return dialog(
+      "Pair an Android phone",
+      form(
+        "pairPhone",
+        field(
+          "Layerdock address",
+          "origin",
+          "url",
+          localStorage.getItem("mobileOrigin") || location.origin,
+          "required",
+        ) +
+          "<small>Use your private HTTPS address or http://100.x.x.x:8400 over Tailscale. Verify the address before pairing.</small>",
+        "Create QR code",
+      ),
+    );
+  if (a === "apk") {
+    const blob = await api("android", "GET", null, "blob");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "Layerdock-0.3.0.apk";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    return;
+  }
+  if (a === "checkVision") {
+    const res = await post("vision/check");
+    return dialog(
+      "Camera test",
+      "<p>Inference succeeded. Failure score " +
+        Math.round(res.score * 100) +
+        "% on this frame.</p><small>This test does not trigger printer actions. Check that the whole print is centered and well lit.</small>",
+    );
+  }
   if (a === "logout") {
+    await post("account/logout").catch(() => {});
     sessionStorage.clear();
     location.reload();
     return;
@@ -586,6 +723,7 @@ async function act(a, id) {
     return go("Prepare");
   }
   if (a === "prepare") {
+    modal.close();
     parts = [];
     return addPart(id);
   }
@@ -600,6 +738,45 @@ async function act(a, id) {
     }
     parts = [];
     return addPart(m.id);
+  }
+  if (a === "topic") {
+    query = id;
+    $("search").value = id;
+    filter();
+    return;
+  }
+  if (a === "more") {
+    await discover(Number(id));
+    $("matchCount").scrollIntoView({ block: "center" });
+    return;
+  }
+  if (a === "inspect") {
+    const row = found.find((m) => m.id === id);
+    dialog(row.name, "<p>Loading verified STL…</p>");
+    const bytes = await api("discover/" + id, "GET", null, "arrayBuffer");
+    if (!modal.open) return;
+    dialog(
+      row.name,
+      `<div class="view block"><div class="scene" id="preview"></div></div><p>Drag to orbit. Preserve dimensions for mechanical parts. Space models may use non-millimeter units.</p><div class="group">${button("collect", "Save original", "Download", "primary", id)}${button("fit", "Fit longest side to 150 mm", "Box", "", id)}</div>`,
+    );
+    await showModels($("preview"), [
+      { data: Promise.resolve(bytes), color: "#588ae6" },
+    ]);
+    return;
+  }
+  if (a === "collect" || a === "fit") {
+    toast("Downloading and checking mesh…");
+    const item = await post(
+      "discover/" + id + (a === "fit" ? "?fit=true" : ""),
+    );
+    modal.close();
+    query = "";
+    await refresh(true);
+    dialog(
+      "Saved to your library",
+      `<p>${esc(item.name)} · ${item.size.join(" × ")} mm</p>${button("prepare", "Prepare plate", "Layers3", "primary", item.id)}`,
+    );
+    return;
   }
   if (a === "preview") {
     dialog(
@@ -667,6 +844,13 @@ async function act(a, id) {
 function readPlate() {
   const f = new FormData($("plate"));
   slicing = {
+    ...Object.fromEntries(
+      extra.map(([k, , v]) => [
+        k,
+        Array.isArray(v) ? f.get(k) : Number(f.get(k)),
+      ]),
+    ),
+    buildPlateOnly: f.has("buildPlateOnly"),
     layer: f.get("layer"),
     infill: Number(f.get("infill")),
     supports: f.has("supports"),
@@ -679,12 +863,18 @@ function readPlate() {
 async function save(f) {
   const data = Object.fromEntries(new FormData(f));
   if (f.getAttribute("id") === "login") {
-    const unlock = await fetch("/unlock", {
+    const reply = await fetch("/unlock", {
       method: "POST",
-      headers: { Authorization: "Bearer " + data.key.trim() },
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: data.key }),
     });
-    if (!unlock.ok) throw Error("Check the Layerdock app password in Umbrel.");
-    key = (await unlock.json()).key;
+    if (!reply.ok)
+      throw Error(
+        reply.status === 429
+          ? "Wait a minute before trying again."
+          : "Check your Layerdock password.",
+      );
+    key = (await reply.json()).key;
     await refresh(true);
     sessionStorage.setItem("owner", key);
     return;
@@ -696,6 +886,33 @@ async function save(f) {
     parts = [];
     await refresh(true);
     go("Monitor");
+    return;
+  }
+  if (f.id === "password") {
+    if (data.password !== data.confirm) throw Error("Passwords must match.");
+    await post("account/password", {
+      current: data.current,
+      password: data.password,
+    });
+    sessionStorage.clear();
+    location.reload();
+    return;
+  }
+  if (f.id === "pairPhone") {
+    const result = await post("account/qr", data);
+    localStorage.setItem("mobileOrigin", data.origin);
+    dialog(
+      "Scan in Layerdock",
+      `<img id="mobileQR" style="display:block;width:100%;max-width:330px;margin:auto" alt="One-time phone pairing code" src="${esc(result.image)}"><p>Open the Android app and tap Scan pairing QR. This code grants printer access once and expires after two minutes.</p>`,
+    );
+    const image = $("mobileQR");
+    setTimeout(() => {
+      if (image.isConnected)
+        dialog(
+          "Pairing code expired",
+          button("phone", "Create another code", "Plus"),
+        );
+    }, 120000);
     return;
   }
   if (f.getAttribute("id") === "settings") {
