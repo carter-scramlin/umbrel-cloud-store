@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Layerdock">
+  <defs>
+    <linearGradient id="base" x2="0" y2="1">
+      <stop stop-color="#233e61"/><stop offset="1" stop-color="#0d1927"/>
+    </linearGradient>
+    <linearGradient id="layers" x2="0" y2="1">
+      <stop stop-color="#b9e8ff"/><stop offset="1" stop-color="#5a9eff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#base)"/>
+  <path d="M23 43 64 22 105 43 64 64Z M23 64 64 85 105 64 M23 85 64 106 105 85" fill="none" stroke="url(#layers)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

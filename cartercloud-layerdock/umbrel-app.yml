@@ -1,0 +1,50 @@
+manifestVersion: 2.0
+id: cartercloud-layerdock
+category: utilities
+name: Layerdock
+version: "0.2.0"
+tagline: Slice in four colors and monitor your FlashForge AD5X
+description: >-
+  Pair a stock FlashForge AD5X over your LAN, check all four IFS slots,
+  track spare spools and prepare plates with a local Orca-based slicer.
+  Preview 3D models, follow print progress and save camera timelapses on
+  Umbrel. An optional camera enables experimental local failure detection.
+
+
+  Start with the included sample model or connect your printer using its
+  IP address, serial number and LAN access code. Use the Layerdock password
+  shown in Umbrel. First startup needs internet access and can take several
+  minutes. A private PancakeSlicer instance is included.
+
+
+  This preview has not been validated on a physical printer. Printer controls,
+  job dispatch and automatic actions start disabled. Inspect G-code before
+  use and supervise printing. Keep firmware safety protections enabled.
+releaseNotes: Initial Carter Cloud release with a sample workspace, local slicing, four-slot filament tracking and print monitoring.
+developer: Carter Cloud
+website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-layerdock
+repo: https://github.com/carter-scramlin/umbrel-cloud-store
+support: https://github.com/carter-scramlin/umbrel-cloud-store/issues
+dependencies: []
+port: 8400
+gallery:
+  - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-layerdock/monitor.png
+path: ""
+defaultUsername: ""
+deterministicPassword: true
+icon: https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-layerdock/icon.svg
+submitter: Carter Scramlin
+submission: https://github.com/carter-scramlin/umbrel-cloud-store
+storage:
+  dataRoot: data
+environment:
+  - name: ENABLE_DISPATCH
+    services: [server]
+    default: "0"
+    options: ["0", "1"]
+    note: Set to 1 to allow supervised upload and start after verifying the printer, profile, IFS mapping and G-code. Requires controls in Settings.
+  - name: ENABLE_AUTOMATION
+    services: [server]
+    default: "0"
+    options: ["0", "1"]
+    note: Set to 1 to allow experimental pause and cooldown options in Settings. Validate detection and commands on your own hardware first.

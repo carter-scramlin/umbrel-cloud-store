@@ -1,0 +1,10 @@
+failure.onnx is an unmodified copy of the MobileViT-XXS model by Masamsa
+https://huggingface.co/Masamsa/3d-print-failure-mobilevit-xxs
+Licensed Apache-2.0 as stated in its model card. See Apache-2.0.txt.
+SHA-256 6416a94903810842313614260ba6d6800edb284e4c080970cc395b917891debb
+The config and sample inference code use class 1 for failures. The model
+card label table disagrees. Validate locally before enabling automation.
+
+http_ece.py is the unmodified http_ece/__init__.py from http-ece 1.2.1
+https://pypi.org/project/http-ece/1.2.1/
+Copyright (c) 2015 Martin Thomson. See http_ece.LICENSE.

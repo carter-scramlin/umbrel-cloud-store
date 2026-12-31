@@ -1,0 +1,93 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: cartercloud-layerdock_server_1
+      APP_PORT: 7920
+      PROXY_AUTH_WHITELIST: "/api/*"
+  permissions:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command: [sh, -ec, "mkdir -p /data/studio /data/slicer && chown 1000:1000 /data/studio && chown 65532:65532 /data/slicer && chmod 700 /data/studio /data/slicer"]
+  server:
+    image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+    user: "1000:1000"
+    working_dir: /app
+    command: [sh, /app/start.sh]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 120
+    mem_limit: ${CORE_RAM:-720m}
+    cpus: ${CORE_CPU:-1.6}
+    environment:
+      HOME: /tmp
+      DATA: /data
+      PYTHONDONTWRITEBYTECODE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      LAYERDOCK_PASSWORD: "${APP_PASSWORD}"
+      ENABLE_DISPATCH: "${ENABLE_DISPATCH:-0}"
+      ENABLE_AUTOMATION: "${ENABLE_AUTOMATION:-0}"
+      ENGINE_URL: http://slicer:6868
+      PANCAKE_URL: "${PANCAKE_URL:-}"
+      PANCAKE_TOKEN: "${PANCAKE_TOKEN:-}"
+      FRAME_SECONDS: "${FRAME_SECONDS:-15}"
+      CAM_FPS: "${CAM_FPS:-5}"
+      SAMPLE_SECONDS: "${SAMPLE_SECONDS:-4}"
+      ORT_THREADS: "${ORT_THREADS:-1}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      PUSH_HOSTS: "${PUSH_HOSTS:-ntfy.sh}"
+      DEFER_SLICE: "${DEFER_SLICE:-1}"
+    volumes:
+      - "${APP_DATA_DIR}/hooks/runtime:/app:ro"
+      - "${APP_DATA_DIR}/data/studio:/data"
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777"]
+    networks: [default, engine]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u;u.urlopen('http://127.0.0.1:7920/health',timeout=3)"]
+      start_period: 5m
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: local
+      options: {max-size: "8m", max-file: "3"}
+  slicer:
+    image: zimengxiong/pancakeslicer:0.6.7@sha256:6908b52b274282f8dc02c6f6328c68b226ab2d2965c51268a4423ba3b679e37d
+    restart: unless-stopped
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    environment:
+      ORCA_WEB_PRINTER_NETWORK: "off"
+      ORCA_WEB_PRINTER_DISCOVERY: "false"
+      ORCA_WEB_ALLOWED_HOSTS: slicer
+      ORCA_WEB_MAX_JOBS: "1"
+      ORCA_WEB_MAX_UPLOAD_MB: "25"
+      ORCA_WEB_JOB_TTL: 1h
+      ORCA_WEB_JOB_TIMEOUT: 30m
+      ORCA_WEB_DISK_QUOTA: "1073741824"
+      OMP_NUM_THREADS: "${SLICE_THREADS:-1}"
+    mem_limit: ${SLICE_RAM:-1200m}
+    cpus: ${SLICE_CPU:-1.5}
+    pids_limit: 150
+    volumes: ["${APP_DATA_DIR}/data/slicer:/data"]
+    networks: [engine]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging:
+      driver: local
+      options: {max-size: "8m", max-file: "3"}
+
+networks:
+  engine:
+    internal: true

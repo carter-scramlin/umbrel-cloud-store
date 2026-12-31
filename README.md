@@ -1,6 +1,6 @@
 # Carter Cloud — Umbrel Community App Store
 
-A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, **Forge Bridge**, **Obico**, and **Obico + JusPrin** for umbrelOS.
+A community app store containing **Pydio Cells**, **OpenCloud**, **Filestash**, **T3 Code**, **Umbrel Drive**, **PancakeSlicer**, **Trident Studio**, **OctoEverywhere**, **AD5X Link (beta)**, **Forge Bridge**, **Layerdock**, **Obico**, and **Obico + JusPrin** for umbrelOS.
 No Portainer or separate database installation is required.
 
 ## Install in Umbrel
@@ -11,6 +11,15 @@ No Portainer or separate database installation is required.
 
 This repository contains the app store definitions at its root. No separate
 Portainer installation is required.
+
+## Layerdock
+
+Install **Layerdock** for a stock FlashForge AD5X. Open it with the app
+password shown in Umbrel, try the sample model or connect your printer.
+Layerdock includes its own local slicer. Controls and automatic actions
+start disabled.
+
+[Setup, hardware requirements and safety](cartercloud-layerdock/README.md)
 
 ## Forge Bridge
 
