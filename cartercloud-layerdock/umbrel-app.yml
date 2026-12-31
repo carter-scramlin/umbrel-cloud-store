@@ -22,12 +22,15 @@ description: >-
   job dispatch and automatic actions start disabled. Inspect G-code before
   use and supervise printing. Keep firmware safety protections enabled.
 releaseNotes: >-
-  Fixed false failures when PancakeSlicer is still preparing, slicing or
-  storing a job. Layerdock checks the required PancakeSlicer app on startup.
-  Use Review & retry for a failed plate. Send to printer lets you choose
-  compatible IFS colors and upload or print. Load and unload from the
-  filament station, then clear the finished screen after removing the part.
-  Update when idle and install the signed Android 0.5.0 APK from Settings.
+  Layerdock 0.5.0 fixes the false slicing failures in 0.4.1. Use Review &
+  retry to reopen a failed plate. Layerdock connects to the required
+  Carter Cloud PancakeSlicer app automatically. Send to printer lets you
+  select IFS colors, upload a file or start a supervised print. You can
+  also load and unload filament and clear the finished print screen.
+
+
+  Update when idle. For the new Android controls, open Layerdock Settings
+  and install the signed 0.5.0 APK over your existing signed app.
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-layerdock
 repo: https://github.com/carter-scramlin/umbrel-cloud-store
