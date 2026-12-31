@@ -124,6 +124,7 @@ def normalize(d):
         out,
         slots=[slots[i] for i in sorted(slots)],
         ifsIdle=ready,
+        ifsAction=station.get("stateAction"),
         activeSlot=station.get("currentSlot"),
         mode="live",
     )
@@ -151,34 +152,126 @@ def control(cfg, action, expected):
     )
 
 
+def maintenance(cfg, action, slot, expected):
+    fresh = status(cfg)
+    need(
+        all(
+            fresh.get(k) == expected.get(k)
+            for k in ("status", "printFileName", "slots", "activeSlot", "ifsIdle")
+        ),
+        "Printer state changed. Refresh.",
+    )
+    need(
+        fresh["errorCode"] in ("", "0") and not thermal(fresh),
+        "Check the printer fault first.",
+    )
+    need(fresh["ifsIdle"], "Wait for the filament station to be idle.")
+    if action == "clear":
+        need(
+            fresh["status"] in DONE | {"cancel", "canceled", "cancelled"},
+            "No finished print to clear.",
+        )
+        payload = dict(cmd="stateCtrl_cmd", args={"action": "setClearPlatform"})
+    else:
+        need(
+            action in ("load", "unload") and fresh["status"] == "idle",
+            "Wait for an idle printer.",
+        )
+        target = next(
+            (s for s in fresh["slots"] if s["slot"] == slot and s["loaded"]), None
+        )
+        need(target is not None, "No filament detected in this slot.")
+        if action == "unload":
+            need(fresh["activeSlot"] == slot, "Unload the active slot only.")
+            minimum = {"PLA": 170, "PETG": 210, "ABS": 220, "ASA": 220}.get(
+                target["material"]
+            )
+            need(minimum is not None, "Use the printer screen for this material.")
+            need(
+                (fresh["rightTemp"] or 0) >= minimum,
+                "Preheat the nozzle for this filament at the printer first.",
+            )
+        else:
+            need(fresh["activeSlot"] == 0, "Unload the active filament first.")
+        payload = dict(
+            cmd="ms_cmd", args=dict(slot=slot, action=int(action == "unload"))
+        )
+    request(cfg, "control", {"payload": payload})
+
+
+def assign(tools, station, ids, use_ifs):
+    if not use_ifs:
+        need(len(tools) == 1 and not ids, "Use IFS for multiple tools.")
+        return []
+    if not ids:
+        need(
+            all(tool in station for tool in tools),
+            "Slots changed. Review the filament selection.",
+        )
+    chosen = ids or [s["slot"] for s in tools]
+    need(
+        len(chosen) == len(tools) == len(set(chosen)),
+        "Pick a different loaded slot for each tool.",
+    )
+    assigned = []
+    for tool, slot in zip(tools, chosen):
+        target = next((s for s in station if s["slot"] == slot), None)
+        need(
+            target
+            and target["loaded"]
+            and target["color"]
+            and target["material"] == tool["material"],
+            "Choose a loaded slot of the sliced material.",
+        )
+        assigned.append(target)
+    return assigned
+
+
 def preflight(cfg, slots):
     s = status(cfg)
     need(
-        s["status"] == "idle" and s["errorCode"] in ("", "0") and s["ifsIdle"],
+        s["status"] == "idle"
+        and s["errorCode"] in ("", "0")
+        and s["ifsIdle"]
+        and not thermal(s),
         "Printer or station is not idle",
     )
-    need(all(x in s["slots"] for x in slots), "IFS has changed. Slice again.")
+    need(
+        all(x in s["slots"] for x in slots),
+        "IFS has changed. Review the filament selection.",
+    )
+    if not slots:
+        need(s["activeSlot"] == 0, "Unload IFS before using an external spool.")
     return s
 
 
-def options(slots):
+def options(slots, assigned=None, leveling=True, timelapse=False):
+    assigned = slots if assigned is None else assigned
+    mappings = mapping(assigned)
+    for entry, tool in zip(mappings, slots):
+        entry["toolMaterialColor"] = tool["color"]
     return dict(
-        useMatlStation=True,
-        gcodeToolCnt=len(slots),
-        materialMappings=mapping(slots),
-        levelingBeforePrint=True,
+        useMatlStation=bool(assigned),
+        gcodeToolCnt=len(assigned),
+        materialMappings=mappings,
+        levelingBeforePrint=leveling,
         flowCalibration=False,
         firstLayerInspection=False,
-        timeLapseVideo=False,
+        timeLapseVideo=timelapse,
     )
 
 
-def upload(cfg, slots, name, path):
-    preflight(cfg, slots)
-    request(cfg, "uploadGcode", dict(options(slots), printNow=False), (name, path))
+def upload(cfg, slots, name, path, **settings):
+    preflight(cfg, settings.get("assigned", slots))
+    request(
+        cfg,
+        "uploadGcode",
+        dict(options(slots, **settings), printNow=False),
+        (name, path),
+    )
 
 
-def start(cfg, slots, name):
+def verify_stored(cfg, slots, name):
     listing = request(cfg, "gcodeList").get("gcodeListDetail") or []
     item = next((x for x in listing if x.get("gcodeFileName") == name), {})
     tools = item.get("gcodeToolDatas") or []
@@ -196,8 +289,14 @@ def start(cfg, slots, name):
             ),
             "Stored tool metadata differs. Start blocked.",
         )
-    preflight(cfg, slots)
-    request(cfg, "printGcode", dict(options(slots), fileName=name))
+
+
+def start(cfg, slots, name, before_send=None, **settings):
+    verify_stored(cfg, slots, name)
+    preflight(cfg, settings.get("assigned", slots))
+    if before_send:
+        before_send()
+    request(cfg, "printGcode", dict(options(slots, **settings), fileName=name))
 
 
 def thermal(d):

@@ -225,6 +225,19 @@ def state_id(d):
         + str(d.get("status", ""))
         + "|"
         + str(active or "")
+        + "|"
+        + hashlib.sha256(
+            json.dumps(
+                [
+                    bound(),
+                    d.get("slots"),
+                    d.get("activeSlot"),
+                    d.get("ifsIdle"),
+                    d.get("errorCode"),
+                ],
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()[:20]
     )
 
 
@@ -240,7 +253,7 @@ def finish(j, outcome):
         db.execute("BEGIN IMMEDIATE")
         try:
             if outcome == "completed" and j.get("grams") and not j.get("debited"):
-                for s, g in zip(j["slots"], j["grams"]):
+                for s, g in zip(j.get("assigned", j["slots"]), j["grams"]):
                     spool = get("spool", j.get("spools", {}).get(str(s["slot"]), ""))
                     if (
                         spool
@@ -303,9 +316,13 @@ def reconcile(d):
         j = load_job(active)
         if st in printer.DONE and name == j.get("remote"):
             finish(j, "completed")
-        elif st in ("cancelled", "canceled", "failed", "error") and name == j.get(
-            "remote"
-        ):
+        elif st in (
+            "cancel",
+            "cancelled",
+            "canceled",
+            "failed",
+            "error",
+        ) and name == j.get("remote"):
             finish(j, "failed" if st in ("error", "failed") else "cancelled")
         elif st == "idle" or (name and name != j.get("remote")):
             finish(j, "unknown")
@@ -512,6 +529,16 @@ def watch():
             time.sleep(5)
 
 
+slicer_status = "Connecting"
+
+
+def watch_slicer():
+    global slicer_status
+    while True:
+        slicer_status = engine.check_service()
+        time.sleep(30 if slicer_status == "Connected" else 5)
+
+
 def slicing():
     while True:
         id = jobs.get()
@@ -531,7 +558,11 @@ def slicing():
                 shutil.disk_usage(root).free > 350 * 1024**2,
                 "Free up space before slicing",
             )
-            result = engine.slice_plate(j, root, root / (id + ".gcode"))
+
+            def progress(stage, percent):
+                update(id, sliceStage=stage, slicePercent=percent)
+
+            result = engine.slice_plate(j, root, root / (id + ".gcode"), progress)
             update(id, state="ready", **result)
             event("Slice ready")
         except Exception as exc:
@@ -558,6 +589,8 @@ async def lifespan(app):
                 state="unknown",
                 reason="Interrupted. Check device before retrying.",
             )
+    if engine.umbrel_url():
+        background(watch_slicer)
     for f in (poll, slicing, cam.capture, watch):
         background(f)
     yield
@@ -656,7 +689,7 @@ def android():
     need(apk.is_file(), "APK missing from this deployment")
     return FileResponse(
         apk,
-        filename="Layerdock-0.4.0.apk",
+        filename="Layerdock-0.5.0.apk",
         media_type="application/vnd.android.package-archive",
     )
 
@@ -687,6 +720,7 @@ def dashboard():
         automation=automation,
         dispatch=dispatch,
         umbrelSlicer=bool(engine.umbrel_url()),
+        slicerStatus=slicer_status if engine.umbrel_url() else "",
         bridge=bool(os.getenv("PANCAKE_URL")) and not engine.umbrel_url(),
         sharing=bool(get("settings", "guest", {}).get("expires", 0) > now()),
         push=bool(vault("push") or os.getenv("NTFY_URL")),
@@ -1076,10 +1110,73 @@ class Action(BaseModel):
     identity: str
     job: str = ""
     confirmed: bool
+    slot: int = Field(default=0, ge=0, le=4)
+    slots: list[int] = Field(default_factory=list, max_length=4)
+    filename: str = Field(default="", max_length=46)
+    leveling: bool = True
+    timelapse: bool = False
+    useIFS: bool = True
+
+
+maintenance_until = 0.0
+
+
+def send_job(data, d):
+    j = load_job(data.job)
+    need(j["printer"] == bound(), "Slice again for this printer")
+    path = root / (j["id"] + ".gcode")
+    upload = data.action != "start"
+    need(j["state"] == ("ready" if upload else "stored"), "Unexpected queue state")
+    need(engine.inspect(path, j["slots"])["hash"] == j["hash"], "File changed")
+    assigned = printer.assign(j["slots"], d["slots"], data.slots, data.useIFS)
+    settings = dict(assigned=assigned, leveling=data.leveling, timelapse=data.timelapse)
+    if upload:
+        label = data.filename.strip().removesuffix(".gcode") or "LD"
+        need(
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}", label),
+            "Use up to 40 letters, numbers, spaces, dashes or underscores.",
+        )
+        name = label + "-" + j["id"][:10] + ".gcode"
+        update(j["id"], state="uploading", remote=name)
+        try:
+            printer.upload(cfg, j["slots"], name, path, **settings)
+        except Invalid:
+            update(j["id"], state="ready")
+            raise
+        except Exception:
+            update(
+                j["id"],
+                state="unknown",
+                reason="Upload unconfirmed. Check the printer.",
+            )
+            raise
+        update(j["id"], state="stored", **settings)
+        if data.action == "upload":
+            return
+    else:
+        name = j["remote"]
+
+    # Starting always checks the stored tool table and current IFS again.
+    def mark_starting():
+        spools = {str(s["slot"]): s["id"] for s in items("spool") if s["slot"]}
+        put("settings", "pending", dict(id=j["id"], file=name, at=now()))
+        update(j["id"], state="starting", spools=spools, **settings)
+
+    try:
+        printer.start(cfg, j["slots"], name, before_send=mark_starting, **settings)
+    except Exception:
+        # Verification failures leave a stored file. A lost reply after sending
+        # must never make it possible to start the same file again blindly.
+        if get("settings", "pending"):
+            update(
+                j["id"], state="unknown", reason="Start unconfirmed. Check the printer."
+            )
+        raise
 
 
 @app.post("/api/action")
 def command(data: Action):
+    global maintenance_until
     with device:
         d = snapshot()
         need(
@@ -1107,42 +1204,21 @@ def command(data: Action):
                 )
             printer.control(cfg, action, d["printFileName"])
         else:
+            need(not active and not get("settings", "pending"), "Printer is busy")
             need(
-                action in ("upload", "start")
-                and dispatch
-                and not active
-                and not get("settings", "pending"),
-                "Dispatch is disabled or busy",
+                time.monotonic() >= maintenance_until,
+                "Wait for the printer to respond.",
             )
-            j = load_job(data.job)
-            need(j["printer"] == bound(), "Slice again for this printer")
-            path = root / (j["id"] + ".gcode")
-            need(
-                j["state"] == ("ready" if action == "upload" else "stored"),
-                "Unexpected queue state",
-            )
-            need(engine.inspect(path, j["slots"])["hash"] == j["hash"], "File changed")
-            name = "LD" + j["id"][:12] + ".gcode"
-            try:
-                if action == "upload":
-                    update(j["id"], state="uploading", remote=name)
-                    printer.upload(cfg, j["slots"], name, path)
-                    update(j["id"], state="stored")
-                else:
-                    spools = {
-                        str(s["slot"]): s["id"] for s in items("spool") if s["slot"]
-                    }
-                    put("settings", "pending", dict(id=j["id"], file=name, at=now()))
-                    update(j["id"], state="starting", spools=spools)
-                    printer.start(cfg, j["slots"], name)
-            except Exception:
-                update(
-                    j["id"],
-                    state="unknown",
-                    reason="Check printer. Dispatch not confirmed.",
+            if action in ("load", "unload", "clear"):
+                printer.maintenance(cfg, action, data.slot, d)
+                maintenance_until = time.monotonic() + 5
+            else:
+                need(
+                    action in ("upload", "start", "upload_print") and dispatch,
+                    "Enable dispatch in Umbrel first.",
                 )
-                raise
-        event(action.capitalize() + " requested. Check device state.")
+                send_job(data, d)
+        event(action.replace("_", " ").capitalize() + " requested. Check device state.")
         wake.set()
         return {"accepted": True}
 

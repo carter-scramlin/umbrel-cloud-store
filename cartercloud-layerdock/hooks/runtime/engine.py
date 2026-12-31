@@ -196,7 +196,9 @@ def api(external=False):
 
 def unpack(r):
     if umbrel_url() and r.status_code in (401, 403):
-        raise Invalid("Check the PancakeSlicer API token in Layerdock’s Umbrel settings.")
+        raise Invalid(
+            "Check the PancakeSlicer API token in Layerdock’s Umbrel settings."
+        )
     if umbrel_url() and r.status_code == 421:
         raise Invalid("Keep umbrel.local in PancakeSlicer’s allowed hosts on Umbrel.")
     if r.status_code == 429:
@@ -208,9 +210,78 @@ def unpack(r):
     return r.json()
 
 
-def slice_plate(spec, root, path):
+def check_service():
+    """Probe the required Umbrel service independently of printer polling."""
     try:
-        return _slice_plate(spec, root, path)
+        with api() as client:
+            r = client.get("healthz", timeout=4)
+            if r.status_code in (401, 403):
+                return "Check the PancakeSlicer API token in Umbrel"
+            if r.status_code == 421:
+                return "Allow umbrel.local in PancakeSlicer settings"
+            state = unpack(r)
+            if state.get("status") != "ok":
+                return "PancakeSlicer is starting"
+            if state.get("access_required"):
+                if not os.getenv("PANCAKE_TOKEN"):
+                    return "Set PANCAKE_TOKEN in Layerdock’s Umbrel settings"
+                probe = client.get("slices?limit=1", timeout=4)
+                if not probe.is_success:
+                    return "Check the PancakeSlicer API token in Umbrel"
+            return "Connected"
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return "Waiting for PancakeSlicer on Umbrel"
+
+
+def wait_for_slice(client, job, report=None):
+    key = job.get("id", "")
+    need(re.fullmatch("[a-zA-Z0-9-]{1,80}", key), "Invalid slicer response")
+    deadline = time.monotonic() + 1800
+    pending = {
+        "idle",
+        "queued",
+        "preparing",
+        "slicing",
+        "running",
+        "storing",
+        "canceling",
+    }
+    while True:
+        state = job.get("lifecycle_state") or job.get("state")
+        if state == "done":
+            return key
+        if state not in pending:
+            if state in ("cancelled", "canceled", "stale", "interrupted"):
+                raise Invalid(
+                    "PancakeSlicer job " + state + ". Check its queue before retrying."
+                )
+            # Never expose engine logs, uploaded paths, or the entire request.
+            reason = job.get("error") or job.get("error_code")
+            if isinstance(reason, str) and reason.strip():
+                raise Invalid("PancakeSlicer: " + " ".join(reason.split())[:240])
+            raise Invalid(
+                "PancakeSlicer stopped the job. Check its job details and free memory."
+            )
+        if report:
+            value = job.get("progress")
+            report(
+                state,
+                int(value)
+                if isinstance(value, (int, float)) and 0 <= value <= 100
+                else None,
+            )
+        need(
+            time.monotonic() < deadline,
+            "PancakeSlicer is still busy after 30 minutes. Check its queue.",
+        )
+        time.sleep(2)
+        job = unpack(client.get("slices/" + key))
+        need(job.get("id") == key, "Unexpected PancakeSlicer job")
+
+
+def slice_plate(spec, root, path, report=None):
+    try:
+        return _slice_plate(spec, root, path, report)
     except httpx.RequestError as exc:
         if not umbrel_url():
             raise
@@ -220,7 +291,7 @@ def slice_plate(spec, root, path):
         ) from exc
 
 
-def _slice_plate(spec, root, path):
+def _slice_plate(spec, root, path, report):
     files = []
     objects = []
     slots = spec["slots"]
@@ -271,18 +342,8 @@ def _slice_plate(spec, root, path):
             output="gcode",
             plate={"objects": objects},
         )
-        j = unpack(c.post("slices?wait=15", json=req))
-        key = j.get("id", "")
-        need(re.fullmatch("[a-zA-Z0-9-]{1,80}", key), "Invalid slicer response")
-        deadline = time.monotonic() + 1800
-        while j["state"] in ["queued", "running"]:
-            need(time.monotonic() < deadline, "Slicer timed out")
-            time.sleep(2)
-            j = unpack(c.get("slices/" + key))
-        need(
-            j["state"] == "done",
-            "Slice failed. Review geometry and purge tower clearance.",
-        )
+        j = unpack(c.post("slices?wait=1", json=req))
+        key = wait_for_slice(c, j, report)
         with (
             c.stream("GET", "slices/" + key + "/gcode") as stream,
             path.open("wb") as f,

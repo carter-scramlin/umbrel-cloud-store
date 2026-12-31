@@ -119,7 +119,12 @@ function shell() {
 }
 function slots() {
   const d = state.printer;
-  return `<div class="card"><div class="spread"><h2>Filament station</h2>${page === "Monitor" ? button("go", "Manage filament", "ArrowUpRight", "link", "Filament") : badge("IFS · " + d.slots.filter((s) => s.loaded).length + " / 4 loaded")}</div>${
+  const phase = {
+    1: "Loading filament…",
+    2: "Unloading filament…",
+    3: "Stopping…",
+  }[d.ifsAction];
+  return `<div class="card"><div class="spread"><h2>Filament station</h2>${phase ? badge(phase) : ""}${page === "Monitor" ? button("go", "Manage filament", "ArrowUpRight", "link", "Filament") : badge("IFS · " + d.slots.filter((s) => s.loaded).length + " / 4 loaded")}</div>${
     d.slots.length
       ? `<div class="slots">${d.slots
           .map((s) => {
@@ -132,7 +137,7 @@ function slots() {
               );
             const color =
               /^#[0-9A-F]{6}$/.test(s.color) && s.loaded ? s.color : "#87949c";
-            return `<div class="slot ${active ? "active" : ""}"><div class="spread"><span class="num">${s.slot}</span>${active ? badge("In use") : `<small>${s.loaded ? "Loaded" : "Empty"}</small>`}</div>${spool(color, s.slot)}<div class="spread"><b><i class="color" style="--swatch:${color}"></i>${s.loaded ? esc(s.material || "Unknown") : "Empty"}</b><small>${bin?.grams != null ? (bin.estimated ? "≈ " : "") + bin.grams + " g" : s.loaded ? esc(s.color) : "—"}</small></div>${page === "Filament" && s.loaded ? button("weight", bin ? "Edit spool" : "Set weight", "Pencil", "link", s.slot) : ""}</div>`;
+            return `<div class="slot ${active ? "active" : ""}"><div class="spread"><span class="num">${s.slot}</span>${active ? badge("In use") : `<small>${s.loaded ? "Loaded" : "Empty"}</small>`}</div>${spool(color, s.slot)}<div class="spread"><b><i class="color" style="--swatch:${color}"></i>${s.loaded ? esc(s.material || "Unknown") : "Empty"}</b><small>${bin?.grams != null ? (bin.estimated ? "≈ " : "") + bin.grams + " g" : s.loaded ? esc(s.color) : "—"}</small></div>${stationButton(s, active)}${page === "Filament" && s.loaded ? button("weight", bin ? "Edit spool" : "Set weight", "Pencil", "link", s.slot) : ""}</div>`;
           })
           .join("")}</div>`
       : '<p class="empty">No current IFS report.</p>'
@@ -162,7 +167,7 @@ function metrics() {
   const metric = (ic, label, current, target) =>
     `<div class="metric">${icon(ic)}<div><small>${label}</small><b>${temperature(current)}</b><small>Target ${temperature(target, true)}</small></div></div>`;
   return `<div><div class="spread"><b>FlashForge AD5X</b>${badge(demo ? "Sample data" : live ? "LAN connected" : "Offline", demo ? "warn" : live ? "good" : "bad")}</div><h2>${esc(d.printFileName || d.reason || "Ready to print")}</h2></div><div>${stats(d)}</div><div class="metrics">${metric("Thermometer", "Nozzle", d.rightTemp, d.rightTargetTemp)}${metric("Heater", "Print bed", d.platTemp, d.platTargetTemp)}</div>
- <div class="group">${demo ? button("sample", "Slice this model", "Layers3", "primary grow") + button("go", "Library", "Library", "", "Library") : !live ? button("go", "Connection settings", "Settings", "", "Settings") : !state.policy.controls ? button("go", "Controls locked · Settings", "ShieldCheck", "grow", "Settings") : state.active ? button("action", paused ? "Resume" : "Pause", paused ? "Play" : "Pause", "primary grow", paused ? "continue" : "pause") + button("action", "Cancel", "Square", "danger", "cancel") : button("new", "Prepare a print", "Plus", "primary grow")}${live && state.active ? button("share", "", "Share2", "round") : ""}</div>`;
+ <div class="group">${demo ? button("sample", "Slice this model", "Layers3", "primary grow") + button("go", "Library", "Library", "", "Library") : !live ? button("go", "Connection settings", "Settings", "", "Settings") : !state.policy.controls ? button("go", "Controls locked · Settings", "ShieldCheck", "grow", "Settings") : state.active ? button("action", paused ? "Resume" : "Pause", paused ? "Play" : "Pause", "primary grow", paused ? "continue" : "pause") + button("action", "Cancel", "Square", "danger", "cancel") : ["completed", "complete", "finished", "finish", "done", "cancel", "canceled", "cancelled"].includes(d.status) ? button("clear", "Clear printer screen", "Check", "primary grow") : button("new", "Prepare a print", "Plus", "primary grow")}${live && state.active ? button("share", "", "Share2", "round") : ""}</div>`;
 }
 function renderView() {
   const demo = state.printer.mode === "demo";
@@ -207,15 +212,216 @@ async function cameraTick() {
     }
   }
 }
+function engineLabel() {
+  if (!state.umbrelSlicer) return "";
+  const ready = state.slicerStatus === "Connected";
+  return `<div class="engineLine"><b>PancakeSlicer on Umbrel</b>${ready ? badge("Connected", "good") : `<small>${esc(state.slicerStatus)}</small>`}</div>`;
+}
+function jobStatus(j) {
+  if (j.state !== "slicing") return j.state;
+  return (
+    (j.sliceStage || "slicing") +
+    (j.slicePercent ? " · " + j.slicePercent + "%" : "")
+  );
+}
+function jobActions(j) {
+  if (j.state === "failed" && j.parts?.length)
+    return button("retry", "Review & retry", "Layers3", "", j.id);
+  if (!["ready", "stored"].includes(j.state) || j.printer === "demo") return "";
+  return button(
+    "dispatch",
+    j.state === "ready" ? "Send to printer" : "Print stored file",
+    "Printer",
+    "primary",
+    j.id,
+  );
+}
+function stationButton(s, active) {
+  const d = state.printer;
+  if (
+    !s.loaded ||
+    d.mode !== "live" ||
+    !state.policy.controls ||
+    state.active ||
+    !d.ifsIdle ||
+    d.status !== "idle" ||
+    (d.errorCode && d.errorCode !== "0")
+  )
+    return "";
+  if (!active && d.activeSlot !== 0) return "";
+  return button(
+    active ? "unload" : "load",
+    active ? "Unload" : "Load",
+    "",
+    "feedButton",
+    s.slot,
+  );
+}
+async function maintenance(action, slot) {
+  const d = state.printer,
+    identity = state.identity;
+  const message =
+    action === "clear"
+      ? "Have you removed the print and cleared the build plate? This dismisses the printer’s finished screen."
+      : action === "load"
+        ? "Load IFS slot " +
+          slot +
+          " into the nozzle? Keep clear of the hot end."
+        : "Unload the active filament to slot " +
+          slot +
+          "? Preheat for this material at the printer first.";
+  if (!confirm(message)) return;
+  await post("action", {
+    action,
+    slot: Number(slot) || 0,
+    identity,
+    confirmed: true,
+    requestId: requestId(),
+  });
+  toast("Request sent. Check the printer for confirmation.");
+  await refresh(true);
+}
+function requestId() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+}
+function sendDialog(j) {
+  const d = state.printer,
+    stored = j.state === "stored";
+  if (!state.dispatch || !state.policy.controls) {
+    dialog(
+      "Enable supervised printing",
+      `<div class="stack">${!state.dispatch ? "<p>In Umbrel, open Layerdock’s app settings and set ENABLE_DISPATCH to 1. Change this only while idle.</p>" : ""}${!state.policy.controls ? "<p>In Layerdock Settings, turn on supervised printer controls and save.</p>" + button("unlockHelp", "Open settings", "Settings", "primary") : ""}<small>Check your nozzle, materials and G-code before printing.</small></div>`,
+    );
+    return;
+  }
+  if (d.mode !== "live" || state.active || !d.ifsIdle || d.status !== "idle")
+    return toast(
+      "Wait for an idle AD5X and IFS. Clear any finished print first.",
+    );
+  const stem =
+    j.name
+      .replace(/\.(stl|3mf|obj).*$/i, "")
+      .replace(/[^A-Za-z0-9 _-]/g, "_")
+      .replace(/^[^A-Za-z0-9]+/, "")
+      .slice(0, 40)
+      .trim() || "Layerdock";
+  const used = new Set();
+  const tools = j.slots
+    .map((tool, i) => {
+      const compatible = d.slots.filter(
+        (s) => s.loaded && s.color && s.material === tool.material,
+      );
+      const old = j.assigned?.[i] || tool;
+      const preferred =
+        compatible.find(
+          (s) =>
+            s.slot === old.slot && s.color === old.color && !used.has(s.slot),
+        ) ||
+        compatible.find((s) => s.color === tool.color && !used.has(s.slot));
+      if (preferred) used.add(preferred.slot);
+      return `<fieldset class="tool"><legend><i class="color" style="--swatch:${tool.color}"></i>T${i} · ${esc(tool.material)} <small>Choose a slot</small></legend>
+      <div class="slotPick">${d.slots
+        .map((s) => {
+          const valid = compatible.includes(s);
+          return `<label><input type="radio" name="tool${i}" value="${s.slot}" ${valid ? "" : "disabled"} ${preferred === s ? "checked" : ""}><span><i class="color" style="--swatch:${s.loaded && s.color ? s.color : "#e5eaf1"}"></i>Slot ${s.slot}<small>${s.loaded ? esc(s.material) : "Empty"}</small></span></label>`;
+        })
+        .join("")}</div></fieldset>`;
+    })
+    .join("");
+  dialog(
+    "Send to AD5X",
+    `<form id="sendJob" class="stack" data-id="${esc(j.id)}" data-identity="${esc(state.identity)}">
+    ${stored ? `<b>${esc(j.remote)}</b>` : field("File name", "filename", "text", stem, 'required maxlength="40" autocomplete="off"')}
+    <small>${stored ? "Already uploaded" : "A unique ID and .gcode are added automatically"} · ${esc(j.eta)}</small>
+    <div class="sendChoices">${check("Level bed before printing", "level", j.leveling ?? true)}${check("Printer timelapse", "timelapse", !!j.timelapse)}${check("Open Monitor after sending", "monitor", true)}</div>
+    <div class="spread">${check("Use IFS", "useIFS", j.assigned?.length !== 0, j.slots.length > 1)}<small>${d.slots.filter((s) => s.loaded).length} of 4 loaded</small></div>
+    <div id="toolPicks">${tools}</div><p class="muted issue" id="manualFeed" hidden>Unload the IFS and fit an external ${esc(j.slots[0].material)} spool before printing.</p>
+    <div class="err" role="alert"></div>
+    <div class="group sendActions">${button("Close", "Cancel", "", "flat")}${stored ? "" : button("sendNow", "Upload", "", "", "upload")}${button("sendNow", stored ? "Start print" : "Upload and Print", "Printer", "primary", stored ? "start" : "upload_print")}</div></form>`,
+  );
+  const f = $("sendJob");
+  const toggle = () => {
+    $("toolPicks").hidden = !f.elements.useIFS.checked;
+    $("manualFeed").hidden = f.elements.useIFS.checked;
+  };
+  f.elements.useIFS.onchange = toggle;
+  toggle();
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+}
+async function sendNow(action) {
+  const f = $("sendJob"),
+    j = state.jobs.find((j) => j.id === f.dataset.id);
+  const error = f.querySelector(".err");
+  if (!f.reportValidity()) return;
+  const useIFS = f.elements.useIFS.checked,
+    slots = useIFS
+      ? j.slots.map((_, i) => Number(f.elements["tool" + i].value))
+      : [];
+  if (slots.includes(0) || new Set(slots).size !== slots.length) {
+    error.textContent = "Choose a different compatible slot for each tool.";
+    return;
+  }
+  const filename = f.elements.filename?.value.trim() || "";
+  if (
+    action !== "start" &&
+    !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,39}$/.test(filename)
+  ) {
+    error.textContent =
+      "Start with a letter or number. Use letters, numbers, spaces, dashes or underscores.";
+    return;
+  }
+  if (
+    action !== "upload" &&
+    !confirm(
+      "Start a physical print? Confirm the bed is clear, the 0.4 mm nozzle and filament are correct, and you reviewed the G-code.",
+    )
+  )
+    return;
+  f.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  error.textContent = "";
+  const monitor = f.elements.monitor.checked;
+  try {
+    await post("action", {
+      action,
+      job: j.id,
+      identity: f.dataset.identity,
+      requestId: requestId(),
+      confirmed: true,
+      filename,
+      slots,
+      useIFS,
+      leveling: f.elements.level.checked,
+      timelapse: f.elements.timelapse.checked,
+    });
+  } catch (ex) {
+    error.textContent = ex.message;
+    f.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    return;
+  }
+  modal.close();
+  await refresh(true);
+  if (monitor) go("Monitor");
+  toast(
+    action === "upload"
+      ? "File uploaded. Printer has not started."
+      : "Start requested. Check the printer.",
+  );
+}
+
 function queueCard(all = false) {
   const jobs = state.jobs.filter(
-    (j) => all || !["completed", "cancelled"].includes(j.state),
+    (j) =>
+      all ||
+      (!["completed", "cancelled"].includes(j.state) &&
+        !(j.state === "failed" && sessionStorage.getItem("dismissed:" + j.id))),
   );
-  return `<section class="card"><div class="spread"><h2>${all ? "Job history" : "Print queue"} · ${jobs.length}</h2>${!all ? button("new", "New plate", "Plus", "link") : ""}</div><div class="block">${
+  return `<section class="card"><div class="spread"><h2>${all ? "Job history" : "Print queue"} · ${jobs.length}</h2>${!all && jobs.some((j) => j.state === "failed") ? button("hideFailed", "Hide failed jobs", "X", "link") : !all ? button("new", "New plate", "Plus", "link") : ""}</div><div class="block">${
     jobs
       .map((j) => {
         const ready = j.state === "ready",
-          stored = j.state === "stored",
           removable = [
             "queued",
             "completed",
@@ -224,7 +430,7 @@ function queueCard(all = false) {
             "cancelled",
             "unknown",
           ].includes(j.state);
-        return `<div class="entry"><span class="thumb">${icon(j.source ? "Printer" : "Layers3")}</span><div class="grow"><b>${esc(j.name)}</b><br><small>${date(j.created || j.started)} ${j.printer === "demo" ? "· Sample slots" : ""} ${j.eta ? "· " + esc(j.eta) + " · " + j.grams.reduce((a, b) => a + b, 0).toFixed(1) + " g" : ""}</small>${j.reason ? `<div class="err">${esc(j.reason)}</div>` : ""}<div class="sub">${(j.slots || []).map((s, i) => `<i class="color" style="--swatch:${s.color}"></i>T${i} → ${s.slot} ${j.grams ? j.grams[i] + "g" : ""}`).join(" &nbsp; ")}</div></div>${badge(j.state, ready || j.state === "completed" ? "good" : j.state === "failed" ? "bad" : "")}<div class="group">${j.hash ? button("file", "G-code", "Download", "", j.id) : ""}${j.video ? button("video", "MP4", "Download", "", j.id) : ""}${(ready || stored) && j.printer !== "demo" && state.dispatch && state.policy.controls ? button("dispatch", ready ? "Upload" : "Start print", "Printer", "primary", j.id) : ""}${removable ? button("deleteJob", "", "Trash2", "flat", j.id) : ""}</div></div>`;
+        return `<div class="entry"><span class="thumb">${icon(j.source ? "Printer" : "Layers3")}</span><div class="grow"><b>${esc(j.name)}</b><br><small>${date(j.created || j.started)} ${j.printer === "demo" ? "· Sample slots" : ""} ${j.eta ? "· " + esc(j.eta) + " · " + j.grams.reduce((a, b) => a + b, 0).toFixed(1) + " g" : ""}</small>${j.reason ? `<div class="err">${esc(j.reason)}</div>` : ""}<div class="sub">${(j.assigned ?? j.slots ?? []).map((s, i) => `<i class="color" style="--swatch:${s.color}"></i>T${i} → ${s.slot} ${j.grams ? j.grams[i] + "g" : ""}`).join(" &nbsp; ")}</div></div>${badge(jobStatus(j), ready || j.state === "completed" ? "good" : j.state === "failed" ? "bad" : "")}<div class="group">${j.hash ? button("file", "G-code", "Download", "", j.id) : ""}${j.video ? button("video", "MP4", "Download", "", j.id) : ""}${jobActions(j)}${removable ? button("deleteJob", "", "Trash2", "flat", j.id) : ""}</div></div>`;
       })
       .join("") ||
     '<div class="empty">No jobs yet. Add a model to prepare your first plate.</div>'
@@ -414,7 +620,7 @@ function prepare() {
   const available = state.printer.slots.filter((x) => x.loaded);
   const local = state.models.filter((m) => m.size);
   return `<div class="two"><div><div class="view large"><div id="scene" class="scene"></div><div class="overlay">${icon("Box")}AD5X · 220 × 220 mm</div><div class="overlay bottom">Drag to orbit · Scroll to zoom</div></div><div class="muted block">${state.printer.mode === "demo" ? "Using sample slots. Pair your AD5X and slice again before dispatch." : "Plate preview shows part placement. Check purge tower and toolpaths in the exported G-code."}</div></div>
- <section class="card"><div class="spread"><h2>Plate setup</h2>${button("picker", "Upload", "Upload", "link")}</div>
+ <section class="card"><div id="slicerLink">${engineLabel()}</div><div class="spread"><h2>Plate setup</h2>${button("picker", "Upload", "Upload", "link")}</div>
  ${form(
    "plate",
    `<div class="row">${select("Add a part", "part", [["", "Select model"], ...local.map((m) => [m.id, m.name])], "")}${button("addPart", "Add", "Plus")}</div>
@@ -439,7 +645,7 @@ function prepare() {
  )}${field("Infill (%)", "infill", "number", slicing.infill, "required min=0 max=100")}</div>
  <details class="advanced"><summary>Walls, infill, speed & adhesion</summary><div class="fields block">${advanced()}</div></details>
  ${check("Generate supports", "supports", slicing.supports)}${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${state.bridge ? check("Use external PancakeSlicer", "external", slicing.external) : ""}
- <small>${state.umbrelSlicer ? "PancakeSlicer on Umbrel · " : ""}Stock 0.4 mm nozzle · Planar slicing · One color per part.</small>`,
+ <small>Stock 0.4 mm nozzle · Planar slicing · One color per part.</small>`,
    parts.length ? "Slice plate" : "",
  )}</section></div><div id="queue">${queueCard()}</div>`;
 }
@@ -457,7 +663,7 @@ function settings() {
     p = state.policy;
   return `<div class="two half"><div class="stack"><div class="card"><h2>Stock firmware</h2><p class="sub">FlashForge AD5X · ${esc(d.firmwareVersion || "Unknown")} · ${d.mode}</p>${d.mode === "demo" ? button("connect", "Pair printer", "Wifi", "primary") : button("disconnect", "Disconnect", "Unplug", "danger")}</div>
  <div class="card"><h2>Camera</h2><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("checkVision", "Test detection", "Camera") + button("clearCam", "Remove camera", "X", "flat") : ""}</div>
- <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.4.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
+ <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.5.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
  <div class="stack"><div class="card"><h2>Monitoring & safety</h2>${form(
    "settings",
    check("Enable supervised printer controls", "controls", p.controls) +
@@ -487,11 +693,22 @@ function render() {
   let sig = JSON.stringify([
     page,
     state.printer.mode,
+    state.printer.activeSlot,
+    state.printer.status,
+    state.printer.ifsAction,
+    state.printer.ifsIdle,
+    state.printer.errorCode,
     state.active,
     state.policy,
     state.models.map((m) => m.id),
     state.spools,
-    state.jobs.map((j) => [j.id, j.state, j.video]),
+    state.jobs.map((j) => [
+      j.id,
+      j.state,
+      j.video,
+      j.sliceStage,
+      j.slicePercent,
+    ]),
     state.printer.slots,
     state.events[0]?.id,
     state.sharing,
@@ -501,6 +718,7 @@ function render() {
     (page === "Prepare" || page === "Library" || page === "Settings") &&
     signature
   ) {
+    if ($("slicerLink")) $("slicerLink").innerHTML = engineLabel();
     if ($("queue")) $("queue").innerHTML = queueCard();
     return;
   }
@@ -618,9 +836,6 @@ async function dispatch(action, job = "") {
     cancel: "Cancel this print? This cannot be undone.",
     pause: "Pause the current print?",
     continue: "Is the machine clear and safe to resume?",
-    upload: "Upload this reviewed G-code without starting?",
-    start:
-      "Start a physical print? Confirm the bed is clear, 0.4 mm nozzle installed, toolpaths inspected and spools correct.",
   };
   if (!confirm(prompts[action])) return;
   await post("action", {
@@ -628,7 +843,7 @@ async function dispatch(action, job = "") {
     job,
     identity: state.identity,
     confirmed: true,
-    requestId: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+    requestId: requestId(),
   });
   toast("Request accepted. Verify printer state.");
 }
@@ -636,6 +851,13 @@ async function act(a, id) {
   if (a === "Close") {
     modal.close();
     return;
+  }
+  if (a === "hideFailed") {
+    state.jobs
+      .filter((j) => j.state === "failed")
+      .forEach((j) => sessionStorage.setItem("dismissed:" + j.id, "1"));
+    $("queue").innerHTML = queueCard();
+    return toast("Failed jobs are still in History.");
   }
   if (a === "go") return go(id);
   if (a === "new") {
@@ -697,7 +919,7 @@ async function act(a, id) {
     const blob = await api("android", "GET", null, "blob");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "Layerdock-0.4.0.apk";
+    link.download = "Layerdock-0.5.0.apk";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     return;
@@ -792,13 +1014,30 @@ async function act(a, id) {
     return;
   }
   if (a === "action") return dispatch(id);
-  if (a === "dispatch")
-    return dispatch(
-      state.jobs.find((j) => j.id === id).state === "ready"
-        ? "upload"
-        : "start",
-      id,
+  if (a === "dispatch") return sendDialog(state.jobs.find((j) => j.id === id));
+  if (a === "sendNow") return sendNow(id);
+  if (a === "unlockHelp") {
+    modal.close();
+    return go("Settings");
+  }
+  if (["load", "unload", "clear"].includes(a)) return maintenance(a, id);
+  if (a === "retry") {
+    const job = state.jobs.find((j) => j.id === id);
+    if (job.parts.some((p) => !model(p.id)))
+      return toast("Import the missing model first.");
+    parts = job.parts.map(({ id, slot, x, y }) => ({ id, slot, x, y }));
+    slicing = Object.fromEntries(
+      [
+        "layer",
+        "infill",
+        "supports",
+        "buildPlateOnly",
+        "external",
+        ...extra.map(([k]) => k),
+      ].map((k) => [k, job[k]]),
     );
+    return go("Prepare");
+  }
   if (a === "video" || a === "file") {
     const data = await api(a + "/" + id, "GET", null, "blob"),
       link = document.createElement("a");
@@ -890,7 +1129,7 @@ async function save(f) {
     toast("Plate queued for slicing");
     parts = [];
     await refresh(true);
-    go("Monitor");
+    $("queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
   if (f.id === "password") {

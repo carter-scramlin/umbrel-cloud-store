@@ -842,3 +842,114 @@ code {
 .advanced .fields {
   grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
 }
+.engineLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  background: #f1f6fb;
+  border-radius: 12px;
+}
+.feedButton {
+  width: 100%;
+  margin-top: 12px;
+  color: var(--blue);
+}
+#sendJob {
+  gap: 12px;
+}
+#sendJob b {
+  overflow-wrap: anywhere;
+}
+#sendJob [hidden] {
+  display: none;
+}
+.sendChoices {
+  display: grid;
+  gap: 10px;
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+}
+.tool {
+  border: none;
+  margin: 0;
+  padding: 6px 0;
+  min-width: 0;
+}
+.tool legend {
+  font-weight: 600;
+}
+.tool legend small {
+  font-weight: 400;
+  margin-left: 6px;
+}
+.slotPick {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.slotPick label {
+  position: relative;
+  cursor: pointer;
+}
+.slotPick input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+  margin: 0;
+}
+.slotPick span {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 3px;
+  padding: 9px 0;
+  border-radius: 12px;
+  background: #f4f7fa;
+  border: 2px solid transparent;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.slotPick small {
+  font-size: 11px;
+  max-width: 100%;
+}
+.slotPick input:checked + span {
+  border-color: var(--blue);
+  background: #eaf1ff;
+  color: #1645bc;
+}
+.slotPick input:focus-visible + span {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.slotPick input:disabled + span {
+  opacity: 0.5;
+}
+.slotPick .color {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  box-shadow: 0 0 0 1px #17263414;
+}
+.sendActions {
+  justify-content: end;
+}
+#sendJob .err:empty {
+  display: none;
+}
+@media (max-width: 460px) {
+  dialog {
+    padding: 16px;
+  }
+  .sendActions button {
+    flex: 1;
+  }
+  .sendActions .primary {
+    flex-basis: 100%;
+  }
+}
