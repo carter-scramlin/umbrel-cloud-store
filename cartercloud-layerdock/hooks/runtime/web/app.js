@@ -14,7 +14,7 @@ const esc = (s) =>
 const button = (id, label, ic = "", cls = "", arg = "") =>
   `<button type="button" data-do="${id}" data-id="${esc(arg)}" class="${cls}" title="${esc(label || id)}" aria-label="${esc(label || id)}">${ic ? icon(ic) : ""}${esc(label)}</button>`;
 const badge = (s, c = "") => `<span class="badge ${c}">${esc(s)}</span>`;
-const brand = `<div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="#85bafe" stroke-width="3" stroke-linejoin="round"><path d="M2 9l14-7 14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/></svg><span>Layerdock</span></div>`;
+const brand = `<div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="#4bd7aa" stroke-width="3" stroke-linejoin="round"><path d="M2 9l14-7 14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/></svg><span>Layerdock</span></div>`;
 const date = (t) =>
   new Date(t * 1000).toLocaleString(undefined, {
     month: "short",
@@ -43,8 +43,15 @@ const nav = [
   ["Library", "Library"],
   ["Filament", "Disc3"],
   ["History", "History"],
-  ["Settings", "Settings"],
 ];
+const titles = {
+  Monitor: "Home",
+  Prepare: "Slice",
+  Library: "Models",
+  Filament: "Filament",
+  History: "Jobs",
+  Settings: "Settings",
+};
 let key = sessionStorage.getItem("owner") || "",
   guest = location.hash.startsWith("#watch=") ? location.hash.slice(7) : "",
   state,
@@ -55,6 +62,7 @@ let key = sessionStorage.getItem("owner") || "",
   camURL,
   query = "",
   parts = [],
+  manual = false,
   slicing = { layer: "0.20", infill: 15 },
   fileCache = new Map(),
   viewKey = "",
@@ -114,8 +122,8 @@ function go(name) {
 function shell() {
   const d = state.printer;
   $("layout").innerHTML =
-    `<aside>${brand}<nav>${nav.map(([n, i]) => `<button class="nav ${n === page ? "selected" : ""}" data-do="go" data-id="${n}" title="${n}">${icon(i)}<span>${n}</span></button>`).join("")}</nav><div class="machine"><div class="row">${icon("Printer")}<div><b>FlashForge AD5X</b><br><small>${d.mode === "demo" ? "Demo workspace" : d.mode === "live" ? "Connected via LAN" : "Offline"}</small></div></div></div></aside>
- <main><header class="spread"><div><h1>${page === "Monitor" ? "Print monitor" : page}</h1></div><div class="group">${button("alerts", "", "Bell", "round")}${d.mode === "demo" ? button("connect", "Connect printer", "Plus", "primary") : button("new", "New plate", "Plus", "primary")}</div></header><div class="page" id="page"></div></main>`;
+    `<aside>${brand}<nav>${nav.map(([n, i]) => `<button class="nav ${n === page ? "selected" : ""}" data-do="go" data-id="${n}" title="${titles[n]}" aria-label="${titles[n]}">${icon(i)}<span>${titles[n]}</span></button>`).join("")}</nav><div class="machine"><div class="row">${icon("Printer")}<div><b>FlashForge AD5X</b><br><small>${d.mode === "demo" ? "Demo workspace" : d.mode === "live" ? "Connected via LAN" : "Offline"}</small></div></div></div></aside>
+ <main><header class="spread"><div><h1>${titles[page]}</h1></div><div class="group">${d.mode === "demo" && page === "Monitor" ? button("connect", "Connect AD5X", "Wifi", "") : ""}${button("alerts", "", "Bell", "round")}<button class="round" data-do="go" data-id="Settings" title="Settings" aria-label="Settings">${icon("Settings")}</button></div></header><div class="page" id="page"></div></main>`;
 }
 function slots() {
   const d = state.printer;
@@ -124,7 +132,7 @@ function slots() {
     2: "Unloading filament…",
     3: "Stopping…",
   }[d.ifsAction];
-  return `<div class="card"><div class="spread"><h2>Filament station</h2>${phase ? badge(phase) : ""}${page === "Monitor" ? button("go", "Manage filament", "ArrowUpRight", "link", "Filament") : badge("IFS · " + d.slots.filter((s) => s.loaded).length + " / 4 loaded")}</div>${
+  return `<div class="card"><div class="spread"><h2>Filament station</h2>${phase ? badge(phase) : ""}${page === "Monitor" ? button("go", "Manage", "ArrowUpRight", "link", "Filament") : badge("IFS · " + d.slots.filter((s) => s.loaded).length + " / 4 loaded")}</div>${
     d.slots.length
       ? `<div class="slots">${d.slots
           .map((s) => {
@@ -137,6 +145,8 @@ function slots() {
               );
             const color =
               /^#[0-9A-F]{6}$/.test(s.color) && s.loaded ? s.color : "#87949c";
+            if (page === "Monitor")
+              return `<div class="miniSlot ${active ? "inUse" : ""}"><span class="swatch" style="--swatch:${color}"></span><b>${s.slot} · ${s.loaded ? esc(s.material || "?") : "Empty"}</b>${active ? "<small>In use</small>" : bin?.grams != null ? `<small>${bin.estimated ? "≈ " : ""}${bin.grams} g</small>` : ""}${stationButton(s, active)}</div>`;
             return `<div class="slot ${active ? "active" : ""}"><div class="spread"><span class="num">${s.slot}</span>${active ? badge("In use") : `<small>${s.loaded ? "Loaded" : "Empty"}</small>`}</div>${spool(color, s.slot)}<div class="spread"><b><i class="color" style="--swatch:${color}"></i>${s.loaded ? esc(s.material || "Unknown") : "Empty"}</b><small>${bin?.grams != null ? (bin.estimated ? "≈ " : "") + bin.grams + " g" : s.loaded ? esc(s.color) : "—"}</small></div>${stationButton(s, active)}${page === "Filament" && s.loaded ? button("weight", bin ? "Edit spool" : "Set weight", "Pencil", "link", s.slot) : ""}</div>`;
           })
           .join("")}</div>`
@@ -148,10 +158,6 @@ function stats(d) {
   return `<div class="spread"><div class="big">${p == null ? "—" : Math.round(p * 100) + "%"}</div><span class="row sub">${icon("Clock3")}${dur(d.estimatedTime)} left</span></div>${fill(p)}<div class="spread sub"><span>Layer ${d.printLayer ?? "—"} / ${d.targetPrintLayer ?? "—"}</span><span>${esc(d.status || "Unknown")}</span></div>`;
 }
 function monitor() {
-  const d = state.printer,
-    demo = d.mode === "demo",
-    live = d.mode === "live",
-    paused = ["paused", "pause"].includes(d.status);
   return `<div class="two"><div class="view" id="monitorView"></div><div class="card progress" id="metrics">${metrics()}</div></div><div id="station">${slots()}</div><div id="queue">${queueCard()}</div>`;
 }
 function temperature(value, target = false) {
@@ -166,8 +172,38 @@ function metrics() {
     paused = ["paused", "pause"].includes(d.status);
   const metric = (ic, label, current, target) =>
     `<div class="metric">${icon(ic)}<div><small>${label}</small><b>${temperature(current)}</b><small>Target ${temperature(target, true)}</small></div></div>`;
-  return `<div><div class="spread"><b>FlashForge AD5X</b>${badge(demo ? "Sample data" : live ? "LAN connected" : "Offline", demo ? "warn" : live ? "good" : "bad")}</div><h2>${esc(d.printFileName || d.reason || "Ready to print")}</h2></div><div>${stats(d)}</div><div class="metrics">${metric("Thermometer", "Nozzle", d.rightTemp, d.rightTargetTemp)}${metric("Heater", "Print bed", d.platTemp, d.platTargetTemp)}</div>
- <div class="group">${demo ? button("sample", "Slice this model", "Layers3", "primary grow") + button("go", "Library", "Library", "", "Library") : !live ? button("go", "Connection settings", "Settings", "", "Settings") : !state.policy.controls ? button("go", "Controls locked · Settings", "ShieldCheck", "grow", "Settings") : state.active ? button("action", paused ? "Resume" : "Pause", paused ? "Play" : "Pause", "primary grow", paused ? "continue" : "pause") + button("action", "Cancel", "Square", "danger", "cancel") : ["completed", "complete", "finished", "finish", "done", "cancel", "canceled", "cancelled"].includes(d.status) ? button("clear", "Clear printer screen", "Check", "primary grow") : button("new", "Prepare a print", "Plus", "primary grow")}${live && state.active ? button("share", "", "Share2", "round") : ""}</div>`;
+  const finished = [
+    "completed",
+    "complete",
+    "finished",
+    "finish",
+    "done",
+    "cancel",
+    "canceled",
+    "cancelled",
+  ].includes(d.status);
+  const active = state.active || (demo && d.printFileName);
+  const latest = state.jobs[0];
+  const ready =
+    live &&
+    !active &&
+    !parts.length &&
+    d.status === "idle" &&
+    latest?.state === "ready" &&
+    latest.printer !== "demo";
+  const heading = ready
+    ? latest.name
+    : active
+      ? d.printFileName || d.status
+      : !live && !demo
+        ? d.reason || "Printer offline"
+        : finished
+          ? "Print ended"
+          : d.status === "idle" || demo
+            ? "Ready to print"
+            : d.status || "Waiting for printer";
+  return `<div><div class="spread"><b>FlashForge AD5X</b>${badge(demo ? "Sample data" : live ? "LAN connected" : "Offline", demo ? "warn" : live ? "good" : "bad")}</div><h2>${esc(heading)}</h2></div>${active ? `<div>${stats(d)}</div>` : ""}<div class="metrics">${metric("Thermometer", "Nozzle", d.rightTemp, d.rightTargetTemp)}${metric("Heater", "Print bed", d.platTemp, d.platTargetTemp)}</div>
+ <div class="group">${ready ? jobActions(latest) + button("go", "Jobs", "History", "", "History") : demo && !parts.length ? button("sample", "Try sample", "Box", "primary grow") + button("go", "Slice", "Layers3", "", "Prepare") : !live && !demo ? button("go", "Connection settings", "Settings", "", "Settings") : live && !state.policy.controls && (state.active || finished) ? button("go", "Unlock controls", "ShieldCheck", "grow", "Settings") : live && state.active ? button("action", paused ? "Resume" : "Pause", paused ? "Play" : "Pause", "primary grow", paused ? "continue" : "pause") + button("action", "Cancel", "Square", "danger", "cancel") : finished ? button("clear", "Clear printer screen", "Check", "primary grow") : button("go", parts.length ? "Continue plate" : "Prepare a print", "Layers3", "primary grow", "Prepare") + button("go", "Models", "Library", "", "Library")}${live && state.active ? button("share", "", "Share2", "round") : ""}</div>`;
 }
 function renderView() {
   const demo = state.printer.mode === "demo";
@@ -175,6 +211,7 @@ function renderView() {
     demo,
     state.camera.online,
     state.camera.configured,
+    state.printer.slots,
   ]);
   if (viewKey === sig) return;
   viewKey = sig;
@@ -183,10 +220,21 @@ function renderView() {
     ? '<img class="feed" id="feed" alt="AD5X live camera">'
     : demo
       ? '<div class="scene" id="scene"></div>'
-      : `<div class="scene"><div style="text-align:center">${icon("Camera")}<h2>${state.camera.configured ? "Waiting for camera" : "Add a camera"}</h2><p>Use a LAN camera or AD5X accessory.</p>${button("go", "Camera settings", "Settings", "", "Settings")}</div></div>`;
+      : `<div class="scene machineArt"><svg viewBox="0 0 430 270" aria-hidden="true">
+ <defs><linearGradient id="case"><stop stop-color="#45505c"/><stop offset="1" stop-color="#202b35"/></linearGradient><linearGradient id="glass" x2=".8" y2="1"><stop stop-color="#233543"/><stop offset="1" stop-color="#10191f"/></linearGradient><linearGradient id="bed" x2=".15" y2="1"><stop stop-color="#bccac9"/><stop offset="1" stop-color="#7f9192"/></linearGradient></defs>
+ <ellipse cx="219" cy="238" rx="142" ry="13" fill="#254447" opacity=".12"/>
+ <path fill="#75828b" d="M94 38l60-23h163l-48 23z"/><path fill="#1b232d" d="M269 38l48-23v189l-48 33z"/>
+ <rect x="94" y="37" width="176" height="200" rx="5" fill="url(#case)"/><rect x="105" y="61" width="154" height="156" rx="4" fill="url(#glass)"/>
+ <path d="M117 74v130m130-130v130" stroke="#607584" stroke-width="4"/><path d="M110 90h144" stroke="#899a9c" stroke-width="7"/>
+ <path d="M112 191l21-23h100l20 23v6H112z" fill="#506372"/><path d="M112 191l21-23h100l20 23z" fill="url(#bed)"/>
+ <path d="M150 90Q152 47 207 69" stroke="#81969d" stroke-width="4" fill="none"/><rect x="141" y="78" width="37" height="43" rx="4" fill="#657582"/><rect x="141" y="80" width="34" height="40" rx="3" fill="#323e49"/><circle cx="158" cy="100" r="10" fill="#121c25" stroke="#80929b" stroke-width="2"/><path d="M155 121h8l-4 7z" fill="#dda967"/>
+ <path d="M115 64h60l-68 105v-92zM190 64h20L108 215v-23z" fill="white" opacity=".045"/>
+ <rect x="214" y="42" width="43" height="26" rx="3" fill="#101c26"/><rect x="218" y="46" width="35" height="18" rx="2" fill="#245556"/><path d="M223 52h22m-22 5h13" stroke="#6bdeb6" stroke-width="2"/>
+ <g transform="matrix(.95 -.51 0 1 281 93)">${state.printer.slots.map((slot, i) => `<g transform="translate(${(i % 2) * 35} ${Math.floor(i / 2) * 70})"><rect width="29" height="58" rx="8" fill="#202932"/><rect x="4" y="4" width="21" height="50" rx="5" fill="${slot.loaded && /^#[0-9a-f]{6}$/i.test(slot.color) ? slot.color : "#657582"}"/><path d="M4 16h21" stroke="#fff" opacity=".32" stroke-width="9"/></g>`).join("")}</g></svg></div>`;
+  container.classList.toggle("illustration", !state.camera.online && !demo);
   container.innerHTML =
     view +
-    `<div class="overlay">${icon(state.camera.online ? "Camera" : "Box")} ${state.camera.online ? "Live camera" : demo ? "3D preview" : "Printer view"}</div><div class="overlay bottom" id="vision"></div>`;
+    `<div class="overlay">${icon(state.camera.online ? "Camera" : "Box")} ${state.camera.online ? "Live camera" : demo ? "3D preview" : "AD5X"}</div><div class="overlay bottom" id="vision"></div>`;
   if ($("scene"))
     showModels($("scene"), [
       {
@@ -418,8 +466,10 @@ function queueCard(all = false) {
       (!["completed", "cancelled"].includes(j.state) &&
         !(j.state === "failed" && sessionStorage.getItem("dismissed:" + j.id))),
   );
-  return `<section class="card"><div class="spread"><h2>${all ? "Job history" : "Print queue"} · ${jobs.length}</h2>${!all && jobs.some((j) => j.state === "failed") ? button("hideFailed", "Hide failed jobs", "X", "link") : !all ? button("new", "New plate", "Plus", "link") : ""}</div><div class="block">${
-    jobs
+  if (!all && !jobs.length) return "";
+  const visible = all ? jobs : jobs.slice(0, page === "Prepare" ? 1 : 3);
+  return `<section class="card"><div class="spread"><h2>${all ? "Job history" : "Print queue"} · ${jobs.length}</h2>${!all && jobs.some((j) => j.state === "failed") ? button("hideFailed", "Hide failed jobs", "X", "link") : !all ? button("go", "All jobs", "ArrowUpRight", "link", "History") : ""}</div><div class="block">${
+    visible
       .map((j) => {
         const ready = j.state === "ready",
           removable = [
@@ -491,7 +541,7 @@ function editSpool(id, slot) {
 
 function library() {
   return `<section class="card"><div class="spread"><h2>My models</h2><div class="group">${button("source", "Import link", "Link2")}${button("picker", "Upload model", "Upload", "primary")}</div></div>
- <div class="block">${control("search", "search", query, 'id="search" maxlength="150" placeholder="Find a model, collection or saved file"')}</div><div class="spread block"><small>Find more models on</small><div class="group" id="providers"></div></div><div id="libraryRows" class="block"></div></section><section class="card block"><div class="spread"><h2>Discover models</h2><small id="matchCount"></small></div><div class="group block">${["Gridfinity", "NASA", "Robotics", "Voron"].map((x) => button("topic", x, "", "", x)).join("")}</div><div id="discover" class="block"></div></section>${queueCard()}`;
+ <div class="block">${control("search", "search", query, 'id="search" maxlength="150" placeholder="Find a model, collection or saved file"')}</div><div class="spread block"><small>Find more models on</small><div class="group" id="providers"></div></div><div id="libraryRows" class="block"></div></section><section class="card block"><div class="spread"><h2>Discover models</h2><small id="matchCount"></small></div><div class="group block">${["Gridfinity", "NASA", "Robotics", "Voron"].map((x) => button("topic", x, "", "", x)).join("")}</div><div id="discover" class="block"></div></section>`;
 }
 let searchTimer,
   searchSeq = 0,
@@ -541,7 +591,7 @@ function filter() {
       )
       .map(
         (m) =>
-          `<div class="entry"><span class="thumb">${icon(m.bookmark ? "Bookmark" : "FileBox")}</span><div class="grow"><b>${esc(m.name)}</b><br><small>${m.size ? m.size.join(" × ") + " mm" : "Saved link"}${m.source ? " · " + esc(new URL(m.source).hostname) : ""}</small></div><div class="group">${m.bookmark ? `<a class="btn" href="${esc(m.source)}" target="_blank" rel="noreferrer">Open</a>` + button("source", "Import", "Link2", "", m.id) : button("preview", "Preview", "Box", "", m.id) + button(m.id === "sample" ? "sample" : "prepare", "Prepare", "Plus", "primary", m.id)}${m.id === "sample" ? "" : button("delModel", "", "Trash2", "flat", m.id)}</div></div>`,
+          `<div class="entry"><span class="thumb">${icon(m.bookmark ? "Bookmark" : "FileBox")}</span><div class="grow"><b>${esc(m.name)}</b><br><small>${m.size ? m.size.join(" × ") + " mm" : "Saved link"}${m.source ? " · " + esc(new URL(m.source).hostname) : ""}</small></div><div class="group">${m.bookmark ? `<a class="btn" href="${esc(m.source)}" target="_blank" rel="noreferrer">Open</a>` + button("source", "Import", "Link2", "", m.id) : button("preview", "Preview", "Box", "", m.id) + button(m.id === "sample" ? "sample" : "prepare", parts.length ? "Add to plate" : "Slice", "Plus", "primary", m.id)}${m.id === "sample" ? "" : button("delModel", "", "Trash2", "flat", m.id)}</div></div>`,
       )
       .join("") ||
     "<p>No local matches. Try a source above or upload a file.</p>";
@@ -559,17 +609,104 @@ function geometry(id) {
 }
 function addPart(id) {
   if (parts.length >= 8) return toast("Maximum 8 parts");
-  const available = state.printer.slots.filter((x) => x.loaded);
-  const next = available[parts.length % available.length];
-  parts.push({ id, slot: next?.slot || 1, x: 110, y: 110 });
-  const width = parts.reduce((a, p) => a + model(p.id).size[0] + 4, 0) - 4;
-  let x = (220 - width) / 2;
-  for (const p of parts) {
-    let w = model(p.id).size[0];
-    p.x = Math.round((x + w / 2) * 10) / 10;
-    x += w + 4;
-  }
+  const d = state.printer,
+    first = d.slots.find((s) => s.slot === parts[0]?.slot);
+  const available = d.slots.filter(
+    (s) => eligible(s) && (!eligible(first) || s.material === first.material),
+  );
+  const choice =
+    (!parts.length && available.find((s) => s.slot === d.activeSlot)) ||
+    available.find((s) => !parts.some((p) => p.slot === s.slot)) ||
+    available[0];
+  const part = { id, slot: choice?.slot || 0, x: 110, y: 110 };
+  if (!parts.length) manual = false;
+  if (manual && !placeNext(part))
+    return toast("No space found. Try Auto arrange before adding the model.");
+  parts.push(part);
+  if (!manual && !arrange())
+    toast("Adjust part positions or remove a part to fit the plate.");
   go("Prepare");
+}
+function fits(p, others) {
+  const [w, h, z] = model(p.id).size;
+  if (
+    p.x < w / 2 + 2 ||
+    p.x > 218 - w / 2 ||
+    p.y < h / 2 + 2 ||
+    p.y > 218 - h / 2 ||
+    z > 220
+  )
+    return false;
+  return others.every((q) => {
+    const [qw, qh] = model(q.id).size;
+    return (
+      Math.abs(p.x - q.x) >= (w + qw) / 2 + 1 ||
+      Math.abs(p.y - q.y) >= (h + qh) / 2 + 1
+    );
+  });
+}
+function placeNext(p) {
+  const edges = (axis, k) => {
+    const half = model(p.id).size[k] / 2;
+    return [
+      110,
+      2.1 + half,
+      217.9 - half,
+      ...parts.flatMap((q) => {
+        const distance = model(q.id).size[k] / 2 + half + 1.1;
+        return [q[axis] + distance, q[axis] - distance];
+      }),
+    ];
+  };
+  for (const x of edges("x", 0))
+    for (const y of edges("y", 1)) {
+      p.x = +x.toFixed(1);
+      p.y = +y.toFixed(1);
+      if (fits(p, parts)) return true;
+    }
+  return false;
+}
+function eligible(s) {
+  return (
+    s?.loaded &&
+    /^#[a-f0-9]{6}$/i.test(s.color) &&
+    ["PLA", "PETG", "ABS", "ASA"].includes(s.material)
+  );
+}
+// At most eight parts. Try every row break and center the most compact fit.
+function arrange() {
+  let best = Infinity,
+    layout;
+  const size = (p) => model(p.id).size;
+  for (let mask = 0; mask < 1 << (parts.length - 1); mask++) {
+    const rows = [];
+    for (const [i, p] of parts.entries()) {
+      if (!i || mask & (1 << (i - 1))) rows.push({ w: 0, h: 0, items: [] });
+      const row = rows.at(-1);
+      row.w += size(p)[0] + (row.items.length ? 4 : 0);
+      row.h = Math.max(row.h, size(p)[1]);
+      row.items.push(p);
+    }
+    const width = Math.max(...rows.map((r) => r.w)),
+      height = rows.reduce((n, r) => n + r.h + 4, -4);
+    const score = Math.max(width, height);
+    if (score > 216 || score >= best) continue;
+    best = score;
+    layout = { height, rows };
+  }
+  if (!layout) return false;
+  manual = false;
+  let y = (220 - layout.height) / 2;
+  for (const r of layout.rows) {
+    let x = (220 - r.w) / 2;
+    for (const p of r.items) {
+      p.x = +(x + size(p)[0] / 2).toFixed(1);
+      p.y = +(y + r.h / 2).toFixed(1);
+      x += size(p)[0] + 4;
+    }
+    y += r.h + 4;
+  }
+  return true;
 }
 const extra = [
   [
@@ -617,39 +754,71 @@ function advanced() {
     .join("");
 }
 function prepare() {
-  const available = state.printer.slots.filter((x) => x.loaded);
-  const local = state.models.filter((m) => m.size);
-  return `<div class="two"><div><div class="view large"><div id="scene" class="scene"></div><div class="overlay">${icon("Box")}AD5X · 220 × 220 mm</div><div class="overlay bottom">Drag to orbit · Scroll to zoom</div></div><div class="muted block">${state.printer.mode === "demo" ? "Using sample slots. Pair your AD5X and slice again before dispatch." : "Plate preview shows part placement. Check purge tower and toolpaths in the exported G-code."}</div></div>
- <section class="card"><div id="slicerLink">${engineLabel()}</div><div class="spread"><h2>Plate setup</h2>${button("picker", "Upload", "Upload", "link")}</div>
- ${form(
+  const recent = state.models.filter((m) => m.size).slice(0, 4);
+  const queue = '<div id="queue">' + queueCard() + "</div>";
+  const engine = '<div id="slicerLink">' + engineLabel() + "</div>";
+  if (!parts.length)
+    return (
+      queue +
+      `<div class="two half"><section class="card choose">${icon("Layers3")}<h2>Choose a model</h2><small>STL, OBJ or 3MF · FlashForge AD5X</small>${button("picker", "Import file", "Upload", "primary")}${button("go", "Browse models", "Library", "", "Library")}</section><section class="card"><h2>Recent models</h2><div class="block">${recent.map((m) => `<button class="recent" data-do="prepare" data-id="${esc(m.id)}">${icon("FileBox")}<span class="grow">${esc(m.name)}<small>${m.size.join(" × ")} mm</small></span>${icon("Plus")}</button>`).join("")}${button("sample", "Try the Helix planter", "Box", "link")}</div></section></div>${engine}`
+    );
+  const slots = state.printer.slots;
+  const sample = state.printer.mode === "demo";
+  const cards = parts
+    .map(
+      (p, i) =>
+        `<div class="part"><div class="spread"><b>${esc(model(p.id)?.name)}</b><button type="button" class="flat" data-do="removePart" data-id="${i}" aria-label="Remove part ${i + 1}">${icon("X")}</button></div><fieldset class="tool"><legend>${sample ? "Sample filament" : "Filament"}</legend><div class="slotPick">${slots.map((s) => `<label>${control("slot" + i, "radio", s.slot, !eligible(s) ? "disabled" : "required" + (p.slot === s.slot ? " checked" : ""))}<span><i class="color" style="--swatch:${eligible(s) ? s.color : "#cad3d5"}"></i>Slot ${s.slot}<small>${esc(s.loaded ? s.material : "Empty")}</small></span></label>`).join("")}</div></fieldset></div>`,
+    )
+    .join("");
+  const quality = `<fieldset class="tool"><legend>Quality</legend><div class="slotPick quality">${[
+    ["Draft", "0.24"],
+    ["Standard", "0.20"],
+    ["Fine", "0.16"],
+  ]
+    .map(
+      ([name, v]) =>
+        `<label>${control("layer", "radio", v, slicing.layer === v ? "checked" : "required")}<span>${name}<small>${v} mm</small></span></label>`,
+    )
+    .join("")}</div></fieldset>`;
+  const positions = parts
+    .map(
+      (p, i) =>
+        `<b>${esc(model(p.id)?.name)}</b><div class="fields">${["x", "y"].map((k) => field(k.toUpperCase() + " (mm)", k + i, "number", p[k], 'step="0.1" min="0" max="220" required')).join("")}</div>`,
+    )
+    .join("");
+  return `<div class="two workspace"><div><div class="view large"><div id="scene" class="scene"></div><div class="overlay">${icon("Box")}AD5X · 220 × 220 mm</div><div class="overlay bottom">Drag to orbit</div></div><div class="spread plateTools">${button("go", "Add model", "Plus", "link", "Library")}${button("arrange", "Auto arrange", "LayoutDashboard", "link")}</div>${engine}</div>
+ <section class="card">${form(
    "plate",
-   `<div class="row">${select("Add a part", "part", [["", "Select model"], ...local.map((m) => [m.id, m.name])], "")}${button("addPart", "Add", "Plus")}</div>
- <div class="parts">${
-   parts
-     .map(
-       (p, i) =>
-         `<div class="block"><div class="spread"><b>${esc(model(p.id)?.name)}</b>${button("removePart", "", "X", "flat", i)}</div><div class="fields three">${select(
-           "IFS slot",
-           "slot" + i,
-           available.map((s) => [s.slot, s.slot + " · " + s.material]),
-           p.slot,
-         )}${field("X (mm)", "x" + i, "number", p.x, 'step="0.1" min="0" max="220" required')}${field("Y (mm)", "y" + i, "number", p.y, 'step="0.1" min="0" max="220" required')}</div></div>`,
-     )
-     .join("") || button("sample", "Try the sample planter", "Box", "link")
- }</div>
- <div class="fields">${select(
-   "Layer height",
-   "layer",
-   ["0.16", "0.20", "0.24"].map((v) => [v, v + " mm"]),
-   slicing.layer,
- )}${field("Infill (%)", "infill", "number", slicing.infill, "required min=0 max=100")}</div>
- <details class="advanced"><summary>Walls, infill, speed & adhesion</summary><div class="fields block">${advanced()}</div></details>
- ${check("Generate supports", "supports", slicing.supports)}${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${state.bridge ? check("Use external PancakeSlicer", "external", slicing.external) : ""}
- <small>Stock 0.4 mm nozzle · Planar slicing · One color per part.</small>`,
-   parts.length ? "Slice plate" : "",
- )}</section></div><div id="queue">${queueCard()}</div>`;
+   cards +
+     quality +
+     check("Generate supports", "supports", slicing.supports) +
+     `<details class="advanced"><summary>Advanced settings</summary><div class="stack block"><div class="fields">${field("Infill (%)", "infill", "number", slicing.infill, "required min=0 max=100")}${advanced()}</div>${check("Support on build plate only", "buildPlateOnly", slicing.buildPlateOnly ?? true)}${state.bridge ? check("Use external PancakeSlicer", "external", slicing.external) : ""}<h3>Part positions</h3>${positions}<small>Check purge tower clearance and toolpaths in the exported G-code.</small></div></details>
+ ${sample ? "<small>Connect your AD5X and slice again to print.</small>" : ""}
+ <div id="slotHint" role="status"></div>`,
+   "Slice plate",
+ )}</section></div>`;
+}
+function checkSlots() {
+  const selection = parts.map((p) =>
+    state.printer.slots.find((s) => s.slot === p.slot),
+  );
+  const warning =
+    state.printer.mode === "offline"
+      ? "Waiting for your printer to reconnect."
+      : selection.some((s) => !eligible(s))
+        ? "Select a loaded PLA, PETG, ABS or ASA slot for each part."
+        : selection.some((s) => s.material !== selection[0].material)
+          ? "Use the same material for all parts."
+          : parts.some((p, i) => !fits(p, parts.slice(0, i)))
+            ? "Check plate bounds and leave at least 1 mm between parts. Try Auto arrange."
+            : "";
+  $("slotHint").textContent = warning;
+  $("plate").querySelector(".primary").disabled = !!warning;
+  return !warning;
 }
 function plateView() {
+  if (!$("plate")) return;
+  checkSlots();
   const all = parts.map((p) => ({
     ...p,
     color:
@@ -661,9 +830,9 @@ function plateView() {
 function settings() {
   const d = state.printer,
     p = state.policy;
-  return `<div class="two half"><div class="stack"><div class="card"><h2>Stock firmware</h2><p class="sub">FlashForge AD5X · ${esc(d.firmwareVersion || "Unknown")} · ${d.mode}</p>${d.mode === "demo" ? button("connect", "Pair printer", "Wifi", "primary") : button("disconnect", "Disconnect", "Unplug", "danger")}</div>
- <div class="card"><h2>Camera</h2><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("checkVision", "Test detection", "Camera") + button("clearCam", "Remove camera", "X", "flat") : ""}</div>
- <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.5.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
+  return `<div class="two half"><div class="stack"><div class="card"><h2>Printer</h2><p class="sub">FlashForge AD5X · ${esc(d.firmwareVersion || "Unknown")} · ${d.mode}</p>${d.mode === "demo" ? button("connect", "Pair printer", "Wifi", "primary") : button("disconnect", "Disconnect", "Unplug", "danger")}</div>
+ <details class="card"><summary>Camera</summary><p class="sub">Private LAN JPEG or MJPEG feed. ${state.camera.configured ? "A camera is configured." : "No camera configured."}</p>${form("camera", field("Camera IPv4 address", "ip", "text", "", 'required placeholder="192.168.1.20"') + field("Port", "port", "number", 8080, "min=1 max=65535") + field("Path", "path", "text", "/?action=stream"), "Connect camera")}${state.camera.configured ? button("checkVision", "Test detection", "Camera") + button("clearCam", "Remove camera", "X", "flat") : ""}</details>
+ <div class="card"><h2>Layerdock for Android</h2><p class="sub">Install the signed Android 8+ app, then pair over private HTTPS or Tailscale.</p><div class="group">${button("apk", "Download APK · 0.6.0", "Download", "primary")}${button("phone", "Pair phone", "Plus")}</div></div><div class="card"><h2>Sign-in</h2>${button("password", "Change password", "ShieldCheck")}${button("logout", "Lock studio", "ShieldCheck")}</div></div>
  <div class="stack"><div class="card"><h2>Monitoring & safety</h2>${form(
    "settings",
    check("Enable supervised printer controls", "controls", p.controls) +
@@ -686,7 +855,7 @@ function settings() {
      `<small>${state.automation ? "Cooling may ruin the print. Inspect the machine locally." : "Automatic actions are locked on this host."} ${state.dispatch ? "File dispatch enabled on host." : "File dispatch is locked on this host."}</small>`,
    "Save settings",
  )}</div>
- <div class="card"><h2>Notifications</h2><p class="sub">${state.push ? "Push configured" : "Configure ntfy on the host or register a UnifiedPush distributor on Android."}</p>${button("test", "Test alert", "Bell")}</div><div class="card"><h2>Account</h2><p class="sub">A guest can see only the active job’s progress for up to an hour.</p>${state.sharing ? button("revoke", "Revoke guest link", "X", "danger") : state.active ? button("share", "Create guest link", "Share2") : "<small>No active job.</small>"}</div></div></div>`;
+ <div class="card"><h2>Notifications</h2><p class="sub">${state.push ? "Push configured" : "Configure ntfy on the host or register a UnifiedPush distributor on Android."}</p>${button("test", "Test alert", "Bell")}</div><div class="card"><h2>Guest access</h2><p class="sub">A guest can see only the active job’s progress for up to an hour.</p>${state.sharing ? button("revoke", "Revoke guest link", "X", "danger") : state.active ? button("share", "Create guest link", "Share2") : "<small>No active job.</small>"}</div></div></div>`;
 }
 function render() {
   if (!state) return;
@@ -718,8 +887,21 @@ function render() {
     (page === "Prepare" || page === "Library" || page === "Settings") &&
     signature
   ) {
+    if (
+      $("plate") &&
+      $("plate").dataset.slots !==
+        JSON.stringify([state.printer.mode, state.printer.slots])
+    ) {
+      readPlate();
+      go("Prepare");
+      toast("IFS changed. Check your filament selection.");
+      return;
+    }
     if ($("slicerLink")) $("slicerLink").innerHTML = engineLabel();
-    if ($("queue")) $("queue").innerHTML = queueCard();
+    if ($("queue") && signature !== sig) {
+      $("queue").innerHTML = queueCard();
+      signature = sig;
+    }
     return;
   }
   if (signature !== sig) {
@@ -735,7 +917,13 @@ function render() {
       Settings: settings,
     }[page]();
     if (page === "Library") filter();
-    if (page === "Prepare") plateView();
+    if ($("plate")) {
+      $("plate").dataset.slots = JSON.stringify([
+        state.printer.mode,
+        state.printer.slots,
+      ]);
+      plateView();
+    }
   }
   if (page === "Monitor") {
     renderView();
@@ -749,7 +937,16 @@ function render() {
           : "")
       : state.printer.mode === "demo"
         ? "Drag to orbit · Scroll to zoom"
-        : "Camera offline";
+        : state.camera.configured
+          ? "Waiting for camera"
+          : "";
+    if (!state.camera.online && state.printer.mode !== "demo")
+      $("vision").innerHTML = button(
+        "cameraSetup",
+        state.camera.configured ? "Camera offline" : "Add camera",
+        "Camera",
+        "link",
+      );
   }
 }
 async function refresh(force = false) {
@@ -761,6 +958,11 @@ async function refresh(force = false) {
     return;
   }
   state = d;
+  if (parts.some((p) => !model(p.id))) {
+    parts = parts.filter((p) => model(p.id));
+    toast("A model was removed from the library. Check your plate.");
+    force = true;
+  }
   if (force) signature = "";
   render();
 }
@@ -857,13 +1059,17 @@ async function act(a, id) {
       .filter((j) => j.state === "failed")
       .forEach((j) => sessionStorage.setItem("dismissed:" + j.id, "1"));
     $("queue").innerHTML = queueCard();
-    return toast("Failed jobs are still in History.");
+    return toast("Failed jobs are still in Jobs.");
   }
   if (a === "go") return go(id);
-  if (a === "new") {
-    parts = [];
-    return go("Prepare");
+  if (a === "cameraSetup") {
+    go("Settings");
+    const c = $("camera").closest("details");
+    c.open = true;
+    c.scrollIntoView();
+    return;
   }
+
   if (a === "connect") return connect();
   if (a === "spool" || a === "weight")
     return editSpool(id, a === "weight" ? id : 0);
@@ -919,7 +1125,7 @@ async function act(a, id) {
     const blob = await api("android", "GET", null, "blob");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "Layerdock-0.5.0.apk";
+    link.download = "Layerdock-0.6.0.apk";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     return;
@@ -940,18 +1146,19 @@ async function act(a, id) {
     return;
   }
   if (a === "picker") return $("picker").click();
-  if (a === "addPart") {
-    let v = $("plate").elements.part.value;
-    if (v) addPart(v);
-    return;
+  if (a === "arrange") {
+    if (manual && !confirm("Replace manual positions?")) return;
+    if (!arrange())
+      return toast("No fit found. Adjust positions in Advanced settings.");
+    return go("Prepare");
   }
   if (a === "removePart") {
     parts.splice(+id, 1);
+    if (parts.length && !manual) arrange();
     return go("Prepare");
   }
   if (a === "prepare") {
     modal.close();
-    parts = [];
     return addPart(id);
   }
   if (a === "sample") {
@@ -963,7 +1170,6 @@ async function act(a, id) {
       );
       state.models.unshift(m);
     }
-    parts = [];
     return addPart(m.id);
   }
   if (a === "topic") {
@@ -1001,14 +1207,14 @@ async function act(a, id) {
     await refresh(true);
     dialog(
       "Saved to your library",
-      `<p>${esc(item.name)} · ${item.size.join(" × ")} mm</p>${button("prepare", "Prepare plate", "Layers3", "primary", item.id)}`,
+      `<p>${esc(item.name)} · ${item.size.join(" × ")} mm</p>${button("prepare", parts.length ? "Add to plate" : "Slice", "Layers3", "primary", item.id)}`,
     );
     return;
   }
   if (a === "preview") {
     dialog(
       model(id)?.name || "Helix",
-      `<div class="view block"><div class="scene" id="preview"></div></div><p>Drag to orbit. Scroll to zoom.</p>${button(id === "sample" ? "sample" : "prepare", "Prepare plate", "Layers3", "primary", id)}`,
+      `<div class="view block"><div class="scene" id="preview"></div></div><p>Drag to orbit. Scroll to zoom.</p>${button(id === "sample" ? "sample" : "prepare", parts.length ? "Add to plate" : "Slice", "Layers3", "primary", id)}`,
     );
     await showModels($("preview"), [{ data: geometry(id), color: "#F77939" }]);
     return;
@@ -1023,8 +1229,11 @@ async function act(a, id) {
   if (["load", "unload", "clear"].includes(a)) return maintenance(a, id);
   if (a === "retry") {
     const job = state.jobs.find((j) => j.id === id);
+    if (parts.length && !confirm("Replace the current plate with this job?"))
+      return;
     if (job.parts.some((p) => !model(p.id)))
       return toast("Import the missing model first.");
+    manual = true;
     parts = job.parts.map(({ id, slot, x, y }) => ({ id, slot, x, y }));
     slicing = Object.fromEntries(
       [
@@ -1125,6 +1334,7 @@ async function save(f) {
   }
   if (f.getAttribute("id") === "plate") {
     readPlate();
+    if (!checkSlots()) return;
     await post("slices", { parts, ...slicing });
     toast("Plate queued for slicing");
     parts = [];
@@ -1207,6 +1417,14 @@ async function save(f) {
   await refresh(true);
   toast(f.getAttribute("id") === "pair" ? "AD5X connected" : "Saved");
 }
+document.addEventListener(
+  "invalid",
+  (e) => {
+    const advanced = e.target.closest("#plate details");
+    if (advanced) advanced.open = true;
+  },
+  true,
+);
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (busy) return;
@@ -1225,6 +1443,7 @@ document.addEventListener("submit", async (e) => {
   } finally {
     busy = false;
     if (b) b.disabled = false;
+    if ($("plate")) checkSlots();
   }
 });
 document.addEventListener("click", async (e) => {
@@ -1243,8 +1462,9 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.closest("#plate")) {
+    if (/^[xy]\d+$/.test(e.target.name)) manual = true;
     readPlate();
-    plateView();
+    if (/^(x|y|slot)\d+$/.test(e.target.name)) plateView();
   }
 });
 document.addEventListener("input", (e) => {
@@ -1257,14 +1477,16 @@ $("picker").onchange = async (e) => {
   if (!e.target.files.length) return;
   busy = true;
   try {
-    let last;
+    const imported = [];
     for (const file of e.target.files) {
       toast("Importing " + file.name);
-      last = await post("models?name=" + encodeURIComponent(file.name), file);
+      imported.push(
+        await post("models?name=" + encodeURIComponent(file.name), file),
+      );
     }
     await refresh(true);
-    if (page === "Prepare" && last) addPart(last.id);
     toast("Models imported");
+    if (page === "Prepare") for (const m of imported) addPart(m.id);
   } catch (e) {
     toast(e.message);
   } finally {

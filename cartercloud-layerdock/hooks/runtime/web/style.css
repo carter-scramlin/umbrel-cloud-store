@@ -5,8 +5,8 @@ html {
   --ink: #172634;
   --gray: #607081;
   --line: #e1e7ec;
-  --bg: #f3f6f8;
-  --blue: #235ee7;
+  --bg: #f2f5f6;
+  --accent: #007b60;
   background: var(--bg);
   color: var(--ink);
   font:
@@ -88,7 +88,7 @@ button:disabled {
   cursor: default;
 }
 .primary {
-  background: var(--blue);
+  background: var(--accent);
   border-color: transparent;
   color: white;
 }
@@ -105,7 +105,7 @@ button:disabled {
   color: var(--gray);
 }
 .link {
-  color: var(--blue);
+  color: var(--accent);
   background: transparent;
   border: 0;
   padding: 4px 0;
@@ -199,10 +199,10 @@ nav {
   color: white;
 }
 .nav.selected {
-  background: #284364;
+  background: #1e4947;
 }
 .nav.selected svg {
-  color: #92bbff;
+  color: #65e5bc;
 }
 .machine {
   border-top: 1px solid #334457;
@@ -297,7 +297,7 @@ header {
 .track b {
   display: block;
   height: 100%;
-  background: var(--blue);
+  background: var(--accent);
   border-radius: 20px;
 }
 .view {
@@ -502,7 +502,7 @@ select {
   background: white;
 }
 input[type="checkbox"] {
-  accent-color: var(--blue);
+  accent-color: var(--accent);
   width: 17px;
   height: 17px;
   margin: 0;
@@ -543,7 +543,7 @@ label.row {
   padding: 0 0 22px;
 }
 .login .brand svg {
-  stroke: var(--blue);
+  stroke: var(--accent);
 }
 dialog {
   border: none;
@@ -583,7 +583,7 @@ dialog .stack {
   display: none;
 }
 a {
-  color: var(--blue);
+  color: var(--accent);
 }
 .narrow {
   max-width: 240px;
@@ -648,7 +648,7 @@ code {
     margin-left: 72px;
   }
   .two {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .view {
     min-height: 325px;
@@ -703,7 +703,7 @@ code {
   }
   .nav.selected {
     background: transparent;
-    color: #9cc3ff;
+    color: #65e5bc;
   }
   main {
     margin: 0;
@@ -856,7 +856,7 @@ code {
 .feedButton {
   width: 100%;
   margin-top: 12px;
-  color: var(--blue);
+  color: var(--accent);
 }
 #sendJob {
   gap: 12px;
@@ -919,12 +919,12 @@ code {
   max-width: 100%;
 }
 .slotPick input:checked + span {
-  border-color: var(--blue);
-  background: #eaf1ff;
-  color: #1645bc;
+  border-color: var(--accent);
+  background: #e4f7ef;
+  color: #00634c;
 }
 .slotPick input:focus-visible + span {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .slotPick input:disabled + span {
@@ -951,5 +951,246 @@ code {
   }
   .sendActions .primary {
     flex-basis: 100%;
+  }
+}
+.primary:hover {
+  background: #00684f;
+}
+.page,
+.stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+#queue:empty,
+#slotHint:empty {
+  display: none;
+}
+#slotHint {
+  color: #a24225;
+}
+.progress h2,
+.part b,
+.recent span {
+  overflow-wrap: anywhere;
+}
+.illustration {
+  background: radial-gradient(ellipse at 40% 10%, #f5fffe, #dae6e6);
+  min-height: 275px;
+}
+.machineArt svg {
+  height: 94%;
+  width: 100%;
+}
+.illustration .overlay:not(.bottom) {
+  display: none;
+}
+.illustration .bottom {
+  padding: 0;
+  background: white;
+  pointer-events: auto;
+}
+.illustration .bottom button {
+  padding: 8px;
+  font-size: 12px;
+}
+#station .slots {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.miniSlot {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.miniSlot .swatch {
+  width: 32px;
+  height: 32px;
+  box-shadow:
+    inset 0 0 0 5px #26384518,
+    inset 0 0 0 1px #1112;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, white 17%, #202b3733 18% 24%, transparent 26%),
+    var(--swatch);
+}
+.inUse {
+  background: #ecfaf4;
+  border-color: #7cc9ac;
+}
+.miniSlot .feedButton {
+  margin: 0 0 0 auto;
+  padding: 6px 10px;
+  width: auto;
+}
+.choose {
+  display: grid;
+  text-align: center;
+  place-content: center;
+  gap: 12px;
+  min-height: 310px;
+  background: linear-gradient(155deg, #e2f5ef, #fff 72%);
+}
+.choose > .icon {
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+  margin: auto;
+}
+.recent {
+  display: flex;
+  width: 100%;
+  border: none;
+  gap: 14px;
+  text-align: left;
+  padding: 12px;
+}
+.recent small {
+  display: block;
+  font-weight: 400;
+}
+.recent .icon {
+  color: var(--accent);
+}
+.plateTools {
+  padding: 8px 0;
+  flex-wrap: wrap;
+}
+.quality {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#plate {
+  gap: 12px;
+}
+#plate legend {
+  margin-bottom: 7px;
+}
+#plate .primary {
+  min-height: 46px;
+}
+#plate .tool {
+  padding: 0;
+}
+#plate .part {
+  min-width: 0;
+}
+#plate .part b {
+  font-size: 17px;
+}
+#plate input[type="radio"] {
+  height: 100%;
+}
+#plate .advanced .fields {
+  margin: 0;
+}
+#plate .advanced summary,
+details.card summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.engineLine {
+  font-size: 12px;
+  padding: 5px;
+  background: none;
+  margin: 0;
+  color: var(--gray);
+}
+@media (max-width: 1150px) {
+  .miniSlot {
+    flex-direction: column;
+    padding: 10px 3px;
+    gap: 5px;
+    text-align: center;
+    font-size: 12px;
+  }
+  .miniSlot .feedButton {
+    margin: 0;
+    padding: 6px 3px;
+    width: 100%;
+    font-size: 12px;
+  }
+  .miniSlot small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 920px) {
+  .workspace .large {
+    min-height: clamp(178px, 28vh, 300px);
+  }
+  .illustration {
+    min-height: 190px;
+  }
+  .illustration .bottom {
+    left: 5px;
+    bottom: 5px;
+  }
+  .illustration .bottom button {
+    font-size: 11px;
+    padding: 6px;
+  }
+  .workspace {
+    gap: 6px;
+  }
+  .plateTools {
+    padding: 0;
+  }
+  .engineLine {
+    margin: 0;
+    padding: 2px 4px;
+  }
+  .workspace .card {
+    padding-top: 7px;
+  }
+  #plate {
+    gap: 9px;
+  }
+  #plate .slotPick span {
+    padding: 6px 0;
+  }
+  #station .slots {
+    gap: 4px;
+  }
+  .miniSlot b {
+    font-size: 11px;
+  }
+  .nav {
+    font-size: 11px;
+  }
+  .workspace .bottom {
+    display: none;
+  }
+}
+@media (min-width: 1151px) {
+  .miniSlot {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    column-gap: 9px;
+    row-gap: 1px;
+  }
+  .miniSlot .swatch,
+  .miniSlot .feedButton {
+    grid-row: 1/3;
+  }
+  .miniSlot .feedButton {
+    grid-column: 3;
+  }
+  .miniSlot small {
+    grid-column: 2;
+  }
+  .miniSlot b:only-of-type:not(:has(+ small)) {
+    grid-row: 1/3;
+  }
+}
+@media (max-width: 360px) {
+  header .group {
+    gap: 3px;
+  }
+  header .group button {
+    padding: 8px;
+  }
+  .plateTools button {
+    padding: 6px 0;
   }
 }

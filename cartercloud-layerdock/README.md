@@ -1,14 +1,20 @@
 # Layerdock for FlashForge AD5X
 
-Layerdock 0.5.0 is a preview for stock firmware. It requires [PancakeSlicer](../cartercloud-pancakeslicer) from Carter Cloud on the same Umbrel. Layerdock stores its own settings, models, jobs and timelapses. Only one app should control a given printer at a time.
+Layerdock 0.6.0 is a preview for stock firmware. It requires [PancakeSlicer](../cartercloud-pancakeslicer) from Carter Cloud on the same Umbrel. Layerdock stores its own settings, models, jobs and timelapses. Only one app should control a given printer at a time.
 
-![Layerdock monitor with the sample Helix planter and four IFS slots](monitor.png)
+![Layerdock Home with simulated printer data and four IFS slots](monitor.png)
+
+## Start a print
+
+On the web or Android, choose **Slice**, pick a file or recent model, tap a loaded color and choose **Draft**, **Standard** or **Fine**. Adjust supports or open **Advanced settings** if needed. Use **Slice plate**, then review the result in **Jobs**. **Send to printer** opens a separate confirmation with filament mapping and print options. Slicing alone never starts the printer.
+
+**Home** shows temperatures, filament and your next action. **Models** has catalog search and saved files. Open **Filament** for spools and the gear for **Settings**.
 
 ## Update an existing installation
 
 Wait until printing, slicing and timelapse encoding have finished. Back up important data. Install or start **Carter Cloud → PancakeSlicer** first. Install the Android update from the dashboard after updating Layerdock. In Umbrel open **App Store → Updates**, find **Layerdock** and choose **Update**. You can also open its page in **Carter Cloud**. If the old version is still listed, allow time for Umbrel to sync the community store and reopen the App Store.
 
-Keep the existing installation. Uninstalling can remove your data. The update keeps the same app ID, port, data locations and app password. Allow several minutes with internet access for startup. Reopen Layerdock and sign in again if prompted. Verify that **Prepare** shows **PancakeSlicer on Umbrel**. If you previously applied the private runtime update, your changed password still works.
+Keep the existing installation. Uninstalling can remove your data. The update keeps the same app ID, port, data locations and app password. Allow several minutes with internet access for startup. Reopen Layerdock and sign in again if prompted. Verify that **Slice** shows **PancakeSlicer on Umbrel**. If you previously applied the private runtime update, your changed password still works.
 
 ## Slicing on Umbrel
 
@@ -23,10 +29,10 @@ If slicing fails, check that PancakeSlicer is running. Check its jobs before ret
 1. In **App Store → Carter Cloud**, install **PancakeSlicer** first and then **Layerdock**. Allow several minutes for the first startup. It needs access to Docker Hub and PyPI. No terminal or local image build is required.
 2. Open Layerdock from Umbrel and enter the **default password** from the app's credentials in Umbrel. The web port is 8400. Use a trusted network.
 3. Try **Slice this model** on the sample planter. Sample jobs are for testing and cannot be sent to your printer.
-4. Enable LAN mode on your AD5X. Choose **Connect printer**, then enter the printer's private IPv4 address, serial number and LAN access code. Layerdock reads the IFS through the printer. Check temperatures, materials and all four slots against the printer display.
-5. In **Filament**, assign your spools and enter the remaining grams. In **Prepare**, assign a slot to each separate part. Use the stock 0.4 mm nozzle and one compatible material across colors. Review the sliced file before printing. Painted faces and overlapping parts are unsupported.
+4. Enable LAN mode on your AD5X. Choose **Connect AD5X**, then enter the printer's private IPv4 address, serial number and LAN access code. Layerdock reads the IFS through the printer. Check temperatures, materials and all four slots against the printer display.
+5. In **Filament**, assign your spools and enter the remaining grams. In **Slice**, assign a slot to each separate part. Use the stock 0.4 mm nozzle and one compatible material across colors. Review the sliced file before printing. Painted faces and overlapping parts are unsupported.
 
-For monitoring, add a LAN JPEG or MJPEG camera in **Settings**. Confirmed completed prints can produce MP4 timelapses. **Library → Discover models** searches 2,293 distinct STL files from Gridfinity, NASA, BCN3D and Voron. Preview or save a file directly. Check its source license and units. Model import also works with accessible direct public links. For protected or dynamic downloads, get the file from the original site and upload it in **Library**.
+For monitoring, add a LAN JPEG or MJPEG camera in **Settings**. Confirmed completed prints can produce MP4 timelapses. **Models → Discover models** searches 2,293 distinct STL files from Gridfinity, NASA, BCN3D and Voron. Preview or save a file directly. Check its source license and units. Model import also works with accessible direct public links. For protected or dynamic downloads, get the file from the original site and upload it in **Models**.
 
 ## Prepare a print on Android
 
@@ -34,16 +40,16 @@ Open **Slice** and choose a model. Layerdock centers it on the plate. Tap a load
 
 ## Android and sign-in
 
-1. In the updated dashboard choose **Settings → Download APK** on your phone. Android 8 or newer is required. Install 0.5.0 over your signed 0.3.x or 0.4.x app to keep your existing pairing. If the development APK is installed, remove that phone app first because the release certificate changed. This removes its local pairing.
+1. In the updated dashboard choose **Settings → Download APK** on your phone. Android 8 or newer is required. Install 0.6.0 over your previous signed app to keep your existing pairing. If the development APK is installed, remove that phone app first because the release certificate changed. This removes its local pairing.
 2. On another screen open **Settings → Pair phone**. Enter a trusted private HTTPS address or your Umbrel Tailscale IPv4 address such as `http://100.80.10.20:8400`. For HTTP, connect the phone to the same tailnet first. Verify the host and restrict access to your devices.
 3. In the Android app tap **Scan pairing QR** and confirm the address. Codes work once for two minutes. Keep them private.
 4. **Settings → Change password** replaces the initial password. This signs out all devices and revokes phone keys, guest links and push registration. Pair the phone again after changing it.
 
-The [signed APK](hooks/runtime/Layerdock.apk) has SHA-256 `e3462a8c1439d09700f3699cfea09df5a3f60787945cc7323fdd7fab2711753c`.
+The [signed APK](hooks/runtime/Layerdock.apk) has SHA-256 `5d07461a52412c0e67bdc16804789be9b87ae5ef57296ee1bda5d42883d376fb`.
 
 ## Send a print
 
-1. Start Carter Cloud PancakeSlicer. Layerdock connects automatically on Umbrel and retries while the engine starts. Check **Prepare → PancakeSlicer on Umbrel**. Use **Review & retry** on an old failed job to reload its parts and settings, then slice again. Hiding failed jobs in the web queue keeps them in History.
+1. Start Carter Cloud PancakeSlicer. Layerdock connects automatically on Umbrel and retries while the engine starts. Check **Slice → PancakeSlicer on Umbrel**. Use **Review & retry** on an old failed job to reload its parts and settings, then slice again. Hiding failed jobs in the web queue keeps them in History.
 2. For a supervised print, enable **Settings → Enable supervised printer controls** and set **ENABLE_DISPATCH** to **1** in Layerdock’s Umbrel app settings. Keep dispatch off until you have checked the profile, toolpaths and safety precautions. Review the G-code outside Layerdock before starting.
 3. Open a ready job and choose **Send to printer**. Pick one loaded IFS color per tool. Only compatible materials are selectable. For a single tool, you can turn off IFS if an external spool of the right material is fitted and the IFS is unloaded. Check leveling and printer timelapse options. Printer timelapse depends on firmware and is separate from Layerdock camera capture.
 4. **Upload** saves the file on the AD5X. **Upload and Print** asks for confirmation, uploads, checks the stored tool table and rechecks printer state before requesting a start. If verification fails, check the printer and the stored file. Never retry a start until you have confirmed the machine state.

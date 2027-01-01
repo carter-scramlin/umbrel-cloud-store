@@ -2,7 +2,7 @@ manifestVersion: 2.0
 id: cartercloud-layerdock
 category: utilities
 name: Layerdock
-version: "0.5.0"
+version: "0.6.0"
 tagline: Slice in four colors and monitor your FlashForge AD5X
 description: >-
   Pair a stock FlashForge AD5X over your LAN, check all four IFS slots,
@@ -22,15 +22,15 @@ description: >-
   job dispatch and automatic actions start disabled. Inspect G-code before
   use and supervise printing. Keep firmware safety protections enabled.
 releaseNotes: >-
-  Layerdock 0.5.0 fixes the false slicing failures in 0.4.1. Use Review &
-  retry to reopen a failed plate. Layerdock connects to the required
-  Carter Cloud PancakeSlicer app automatically. Send to printer lets you
-  select IFS colors, upload a file or start a supervised print. You can
-  also load and unload filament and clear the finished print screen.
+  Layerdock 0.6.0 gives the web dashboard and Android app the same five
+  tabs. Open Slice, choose a model, tap a filament color and pick Draft,
+  Standard or Fine. Use Advanced settings for detailed controls. Home
+  shows your printer, temperatures and four slots at a glance.
 
 
-  Update when idle. For the new Android controls, open Layerdock Settings
-  and install the signed 0.5.0 APK over your existing signed app.
+  Update while the printer is idle. Open the gear in the dashboard to
+  download the signed 0.6.0 APK. Install it over your current signed app
+  to keep your pairing. PancakeSlicer remains required.
 developer: Carter Cloud
 website: https://github.com/carter-scramlin/umbrel-cloud-store/tree/main/cartercloud-layerdock
 repo: https://github.com/carter-scramlin/umbrel-cloud-store
@@ -39,6 +39,7 @@ dependencies: [cartercloud-pancakeslicer]
 port: 8400
 gallery:
   - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-layerdock/monitor.png
+  - https://raw.githubusercontent.com/carter-scramlin/umbrel-cloud-store/main/cartercloud-layerdock/slice.png
 path: ""
 defaultUsername: ""
 deterministicPassword: true
